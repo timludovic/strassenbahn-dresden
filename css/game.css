@@ -155,8 +155,13 @@ html,body{height:100%;background:var(--ink);overflow:hidden;
   border:2px solid var(--y);color:#ffe9a3;font-size:7px;font-weight:800;letter-spacing:.5px;
   padding:3px 6px;z-index:5;box-shadow:2px 2px 0 rgba(0,0,0,.5);animation:blink .7s steps(2) infinite}
 #crossHint b{color:#fff;font-size:8px}
+#carHint{position:absolute;right:8px;top:108px;background:#2a0c08;
+  border:2px solid #ff6a4a;color:#ffd9d0;font-size:9px;font-weight:800;
+  padding:3px 6px;z-index:5;box-shadow:2px 2px 0 rgba(0,0,0,.5);animation:blink .7s steps(2) infinite}
+#carHint b{color:#fff;font-size:10px}
 @keyframes blink{50%{opacity:.45}}
 #stage.short #crossHint{top:76px}
+#stage.short #carHint{top:100px}
 
 /* ---------- Overlays ---------- */
 .overlay{position:absolute;inset:0;background:rgba(4,7,10,.92);display:grid;place-items:center;padding:8px;

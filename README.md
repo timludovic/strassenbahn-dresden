@@ -92,11 +92,11 @@ echten OSM-Gleisen mit `python3 tools/geo/single_track.py` (schreibt `single` in
   (nur im Stand). 1–5 Typ, R neu, +/− bzw. Mausrad Zoom, P Pause. **F** Sifa, **K** Klingel,
   **G** Sanden, **C** Kamera, **V** Foto, **M** Ansagen, **B** rangieren, **7–0** Türen Wagen 1–4.
 - **Fahrmotor-Thermik**: Dauervollgas wird bestraft. Die Motortemperatur steht oben als **MOT**-Chip
-  (Start je nach Wetter 20–34 °C). Fahrstufe 4 heizt mit gut 3 °C/s, ab 92 °C drosselt die Steuerung
-  die Leistung (Anzeige gelb, Motorgehäuse rot umrandet), ab 102 °C schaltet der Thermoschutz ab:
-  Zwangsbremsung, Hebel fällt auf 0, −60 Punkte, und erst unter 82 °C gibt es wieder Strom.
-  Fahrstufe 2 (50 %) ist thermisch stabil; im Rollen kühlt der Motor mit rund 1 °C/s ab, nach einer
-  Abschaltung mit 3,4 °C/s – die Zwangspause ist also schnell vorbei.
+  (Start je nach Wetter 20–34 °C). Ab 60 % Leistung heizt der Motor, Fahrstufe 4 mit rund 1,8 °C/s;
+  ab 92 °C drosselt die Steuerung die Leistung (Anzeige gelb, Motorgehäuse rot umrandet), ab 102 °C
+  schaltet der Thermoschutz ab: Zwangsbremsung, Hebel fällt auf 0, −60 Punkte, und erst unter 82 °C
+  gibt es wieder Strom. Fahrstufe 2 (50 %) ist thermisch stabil; im Rollen kühlt der Motor mit rund
+  1,1 °C/s ab, nach einer Abschaltung mit 3,4 °C/s – die Zwangspause ist also schnell vorbei.
   Am Ende steht die Höchsttemperatur im Fahrbericht.
 - **Fahrplan**: jede Fahrt hat eine Sollzeit (8,2 s pro 100 m plus 14 s je Halt). Oben läuft die
   Abweichung mit (±25 s grün, bis ±60 s gelb, darüber rot); pünktliche Halte geben +30, am Ende
@@ -107,13 +107,16 @@ echten OSM-Gleisen mit `python3 tools/geo/single_track.py` (schreibt `single` in
   „SIFA AUS“).
 - **Klingel**: der Dresdner Zweiklang („ding-dong“) über den Knopf **KLL** rechts oder **K** –
   Fußgänger und Radfahrer auf den Gleisen treten zurück (+20). Sobald vorn jemand kreuzt, blinkt
-  oben rechts „KLINGEL xx m“; ein Druck reicht, bevor der Wagen heran ist. Autos queren weiter.
+  oben rechts „KLINGEL xx m“; ein Druck reicht, bevor der Wagen heran ist. Autos sind echte
+  Verkehrsteilnehmer: Sie queren die Gleise, und wer nicht bremst, fährt ihnen hinein. Der rote
+  Hinweis „AUTO xx m“ warnt vor einem Auto auf den Gleisen.
 - **Türen pro Wagen**: **TÜREN** öffnet nur die Wagen, die am Bahnsteig stehen; mit **W1–W4**
   (Tasten **7–0**) lassen sich einzelne Wagen öffnen und schließen. Ein Wagen neben dem Bahnsteig
   ist im HUD orangefarben umrandet – seine Tür zu öffnen kostet 25 Punkte.
 - **Fahrschule**: im Startbild **FAHRSCHULE** – sechs Schritte von Anfahren über Klingel, Sifa,
   Zielbremsen und Türen bis zur Weiche; am Ende gibt es 200 Punkte.
-- **Verkehr und Fahrgäste**: Autos fahren auf den Straßen aus den OSM-Daten, mehr Gegenbahnen
+- **Verkehr und Fahrgäste**: Autos fahren auf den Straßen aus den OSM-Daten, kreuzen die Gleise
+  und sind echte Hindernisse – ein Zusammenstoß kostet Punkte und Stimmung. Mehr Gegenbahnen
   kommen entgegen, Fahrgäste warten sichtbar am Bahnsteig und laufen animiert zur Tür.
 - **Sanden** (Knopf oder G): 4 s mehr Grip gegen Schleudern bei Regen, Laub und Schnee.
 - **Türen mit Störung**: ein Zwischenfall lässt die Türen nur noch mit 45 % Geschwindigkeit laufen;
