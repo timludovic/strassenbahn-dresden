@@ -72,7 +72,7 @@ kommen auf dem linken Gleis entgegen (Gleisabstand 4 m, damit man es im Pixelbil
 eine eigene Haltlinie 9 m vor der Kreuzung; Bahn und Querverkehr wechseln sich in
 festen Phasen ab (32 s: 15 s Bahn-Gruen, 3 s Raeumzeit, 14 s Querverkehr-Gruen).
 Bei Bahn-Rot fahren Autos und Fussgaenger ueber die Gleise, bei Bahn-Gruen halten
-sie 22 m vor der Haltlinie und lassen die Kreuzung frei. Steht noch jemand im
+sie vor der Kreuzung (bis 22 m davor) und lassen die Gleise frei. Steht noch jemand im
 Kreuzungsbereich oder wartet ein Auto direkt auf dem Gleis, bleibt die Bahn rot,
 bis geraeumt ist; steht der Zug selbst im Bereich, wartet die Freigabe des
 Querverkehrs, bis er durch ist – so treffen sich Bahn und Auto nie in der
