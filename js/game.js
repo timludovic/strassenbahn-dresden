@@ -16,7 +16,7 @@
   const DOOR_RATE = 2.4;
   const SIFA_MAX = 40;
   /* Ampelphasen an Bahn/Kfz- und Bahn/Fussgaenger-Kreuzungen */
-  const X_CYC = 32, X_T_GREEN = 18, X_T_CLEAR = 3, X_T_CROSS = 11;
+  const X_CYC = 32, X_T_GREEN = 15, X_T_CLEAR = 3, X_T_CROSS = 14;
 
   const WX = {
     sun: { grip: 1.00, label: 'SONNE' },
@@ -466,6 +466,9 @@
     return 'cross';
   }
   function crossingOccupied(c) {
+    /* Querverkehr auf den Gleisen: Fussgaenger/Autos der Kreuzung und der
+       fliessende Strassenverkehr, der dort gerade steht. */
+    if (c.carBlock) return true;
     return crossers.some(p => !p.cleared && Math.abs(p.s - c.s) < 6 && Math.abs(p.off) < 7);
   }
   /* Sekunden, die der Querverkehr an dieser Kreuzung noch Gruen hat (0 = keine) */
@@ -518,17 +521,30 @@
     }
     return null;
   }
+  /* Sucht einen Strassenpunkt weit weg vom Zug - fuer die Umsetzung eines
+     Autos, das im Gleisbereich stand. */
+  function carFarAway() {
+    const me = offsetPoint(S.s, TRACK_OFF);
+    for (let n = 0; n < 40; n++) {
+      const path = roadPaths[Math.floor(Math.random() * roadPaths.length)];
+      const d = Math.random() * path.len;
+      const p = streetPoint(path, d);
+      if (Math.hypot(p.x - me.x, p.y - me.y) > 130) return { path, d };
+    }
+    return null;
+  }
   function updateStreetTraffic(dt) {
     if (!roadPaths.length) return;
     const me = offsetPoint(S.s, TRACK_OFF);
     for (const c of streetCars) {
-      if (c.hitCd > 0) { c.hitCd -= dt; c.v = 0; continue; }
-      /* An Bahn/Kfz-Kreuzungen: bei Bahn-Gruen steht das Auto an der Haltlinie */
+      /* An Bahn/Kfz-Kreuzungen: bei Bahn-Gruen steht das Auto an der Haltlinie.
+         Gewartet wird nur VOR der Kreuzung; steht ein Auto schon auf den
+         Gleisen, raeumt es die Kreuzung, statt dort liegen zu bleiben. */
       let hold = false;
       for (const cr of crossings) {
         if (cr.road !== c.path) continue;
         const gap = c.dir > 0 ? cr.dRoad - c.d : c.d - cr.dRoad;
-        if (gap > 2.4 && gap < 18 && tramGreen(cr)) { hold = true; break; }
+        if (gap > 2.4 && gap < 22 && tramGreen(cr)) { hold = true; break; }
       }
       const want = hold ? 0 : (c.vmax || c.v);
       c.v += (want - c.v) * Math.min(1, dt * 3.4);
@@ -556,18 +572,37 @@
                 showMsg('Auto auf den Gleisen · bremsen!', 'bad');
               }
               if (S.v > 0.7) {
-                if (c.hitCd <= 0) {
-                  c.hitCd = 3; c.v = 0; S.v = 0; S.carHitT = 1.2;
-                  S.score -= 80; S.mood = Math.max(0, S.mood - 8);
-                  toast('Zusammenstoß mit Auto · −80');
-                  showMsg('Unfall mit Auto · Querverkehr hat Vorrang, wenn er fährt.', 'bad');
-                }
-              } else c.v = 0;   /* Auto wartet, solange die Bahn im Weg steht */
+                S.v = 0; S.carHitT = 1.2;
+                S.score -= 80; S.mood = Math.max(0, S.mood - 8);
+                toast('Zusammenstoß mit Auto · −80');
+                showMsg('Unfall mit Auto · das Auto wird aus dem Gleisbereich geholt.', 'bad');
+                /* Das Auto verschwindet sofort aus dem Gleisbereich, damit der
+                   Zug nicht dauerhaft blockiert wird. */
+                const spot = carFarAway();
+                if (spot) {
+                  c.path = spot.path; c.d = spot.d;
+                  c.dir = Math.random() < 0.5 ? 1 : -1;
+                  c.v = c.vmax; c.warned = false;
+                } else c.teleport = true;
+              }
             } else c.warned = false;
           } else c.warned = false;
         }
       }
     }
+    /* Nach der Bewegung: steht ein Auto auf den Gleisen einer Kreuzung, bekommt
+       die Bahn dort Rot. Das gilt auch fuer den fliessenden Strassenverkehr. */
+    for (const cr of crossings) {
+      cr.carBlock = false;
+      const tp = offsetPoint(cr.s, 0);
+      for (const c of streetCars) {
+        if (c.teleport || c.path !== cr.road) continue;
+        if (Math.abs(c.d - cr.dRoad) > 4.2) continue;
+        const p = streetPoint(c.path, c.d);
+        if (Math.hypot(p.x - tp.x, p.y - tp.y) < 4.2) { cr.carBlock = true; break; }
+      }
+    }
+    if (streetCars.some(c => c.teleport)) streetCars = streetCars.filter(c => !c.teleport);
   }
 
   /* ------------------------------------------------------------- Zeichnen */
@@ -1304,7 +1339,7 @@
     let x = 0;
     /* Rotphasen an signalisierten Kreuzungen sind im Fahrplan eingeplant */
     for (const c of crossings) if (c.sig && c.s < s) x++;
-    return s / 8.2 + n * 14 + x * 4.2;
+    return s / 8.2 + n * 14 + x * 5.4;
   }
   function planDelta() {
     return S.t - (planAt(S.s) - planAt(line.start || 40));

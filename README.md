@@ -70,15 +70,16 @@ kommen auf dem linken Gleis entgegen (Gleisabstand 4 m, damit man es im Pixelbil
 
 **Ampeln an Bahn/Kfz-Kreuzungen:** Jede groessere Kreuzung mit dem Autoverkehr hat
 eine eigene Haltlinie 9 m vor der Kreuzung; Bahn und Querverkehr wechseln sich in
-festen Phasen ab (32 s: 18 s Bahn-Gruen, 3 s Raeumzeit, 11 s Querverkehr-Gruen).
+festen Phasen ab (32 s: 15 s Bahn-Gruen, 3 s Raeumzeit, 14 s Querverkehr-Gruen).
 Bei Bahn-Rot fahren Autos und Fussgaenger ueber die Gleise, bei Bahn-Gruen halten
-sie an der Haltlinie. Steht noch jemand im Kreuzungsbereich, bleibt die Bahn rot,
+sie 22 m vor der Haltlinie und lassen die Kreuzung frei. Steht noch jemand im
+Kreuzungsbereich oder wartet ein Auto direkt auf dem Gleis, bleibt die Bahn rot,
 bis geraeumt ist; steht der Zug selbst im Bereich, wartet die Freigabe des
 Querverkehrs, bis er durch ist – so treffen sich Bahn und Auto nie in der
 Kreuzung. Querverkehr faehrt nur an diesen ampelgesicherten Kreuzungen; kleine
 Nebenkreuzungen ohne Ampel bekommen keinen. Die Vorrangschaltung („A“-Platte)
 kuerzt das Rot nicht ab: an einer Kreuzung zeigt die Ampel nur in der Bahnphase
-Fahrt. Die Wartezeit ist im Fahrplan eingeplant (`planAt`, 4,2 s je signalisierter
+Fahrt. Die Wartezeit ist im Fahrplan eingeplant (`planAt`, 5,4 s je signalisierter
 Kreuzung).
 
 **Echte eingleisige Abschnitte:** Wo in OSM nur ein Tramgleis liegt (Außenäste der Linien 1, 4, 7, 8,
@@ -139,8 +140,9 @@ echten OSM-Gleisen mit `python3 tools/geo/single_track.py` (schreibt `single` in
   gestellt, dann geht es weiter. Richtig gestellt → +30.
 - **Langsamfahrstellen und Baustellen**: La-Schilder begrenzen das Tempo (30/20 km/h), zu schnell
   kostet 30; Baustellen sperren einen Halt, im HUD steht dann „Halt entfällt“, Türen bleiben zu.
-- **Querverkehr** an Kreuzungen: Autos und Radler kreuzen das Gleis – rechtzeitig bremsen, sonst
-  Zusammenstoß (−120, Stimmung runter).
+- **Querverkehr** an Kreuzungen: Autos und Radler kreuzen das Gleis – rechtzeitig bremsen. Wer
+  trotzdem auffährt, bekommt eine Warnung und −80; das Auto wird aus dem Weg gesetzt und
+  blockiert die Strecke nicht, sondern taucht weiter hinten wieder auf.
 - **Vorrangschaltung**: nähert man sich einem Signal, schaltet die Leitstelle auf Grün (HUD „VORRANG“).
 - **Wetter, Nacht und Nebel** (Startbild): Sonne, Regen, Schnee, Laub und Nebel ändern Grip und
   Sicht; nachts fährt der Scheinwerferkegel mit, Regen und Schnee liegen als Partikel über der Stadt.
