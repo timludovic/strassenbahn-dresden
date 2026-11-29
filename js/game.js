@@ -529,7 +529,8 @@
       const path = roadPaths[Math.floor(Math.random() * roadPaths.length)];
       const d = Math.random() * path.len;
       const p = streetPoint(path, d);
-      if (Math.hypot(p.x - me.x, p.y - me.y) > 130) return { path, d };
+      const dist = Math.hypot(p.x - me.x, p.y - me.y);
+      if (dist > 140 && dist < 300) return { path, d };
     }
     return null;
   }
