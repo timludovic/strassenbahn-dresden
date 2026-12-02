@@ -59,7 +59,14 @@
   const DEF_SET = { weather: 'sun', night: false, double: false, cam: 0, voice: false, sifa: true };
   let SET = { ...DEF_SET };
   try { Object.assign(SET, JSON.parse(localStorage.getItem('tramdd.set') || '{}')); } catch (e) {}
-  function saveSet() { try { localStorage.setItem('tramdd.set', JSON.stringify(SET)); } catch (e) {} }
+  function saveSet() {
+    /* Waehrend einer Geschichte duerfen Wetter, Nacht und Doppeltraktion
+       nicht aus dem Kapitel in die freie Fahrt ueberschwappen. Kamera und
+       Ansagen bleiben persoenliche Einstellungen. */
+    let out = SET;
+    if (setBackup) out = { ...SET, weather: setBackup.weather, night: setBackup.night, double: setBackup.double };
+    try { localStorage.setItem('tramdd.set', JSON.stringify(out)); } catch (e) {}
+  }
 
   let CAREER = { points: 0, trips: 0, best: {} };
   try { Object.assign(CAREER, JSON.parse(localStorage.getItem('tramdd.career') || '{}')); } catch (e) {}
@@ -81,6 +88,7 @@
     crossT: 8, prio: 0, siteWarn: 0, doorChime: 0,
     mot: 40, motMax: 40, motCut: false, motWarnT: 0, motTrips: 0, carHitT: 0,
     car: [], carT: [], carPen: [], walkers: [], tut: null,
+    story: null, planBase: null,
   };
   const keys = new Set();
   const LEV = { val: 0, thr: 0, brk: 0 };
@@ -574,6 +582,7 @@
               }
               if (S.v > 0.7) {
                 S.v = 0; S.carHitT = 1.2;
+                if (S.story) S.story.hits++;
                 S.score -= 80; S.mood = Math.max(0, S.mood - 8);
                 toast('Zusammenstoß mit Auto · −80');
                 showMsg('Unfall mit Auto · das Auto wird aus dem Gleisbereich geholt.', 'bad');
@@ -1272,6 +1281,7 @@
   function bell() {
     ringBell(1);
     if (S.tut) S.tut.belled = true;
+    if (S.story && S.started) S.story.bells++;
     clearCrossers();
     const b = $('btnBell');
     if (b) {
@@ -1318,7 +1328,10 @@
     return best;
   }
   function nextStop() {
-    for (const st of stops) if (st.s > S.s + 4) return st;
+    for (const st of stops) {
+      if (S.story && st.s > S.story.toS + 2) return null;
+      if (st.s > S.s + 4) return st;
+    }
     return null;
   }
   function stopsAt() {
@@ -1343,7 +1356,11 @@
     return s / 8.2 + n * 14 + x * 5.4;
   }
   function planDelta() {
-    return S.t - (planAt(S.s) - planAt(line.start || 40));
+    /* Bezugspunkt ist der Start der aktuellen Fahrt. Bei einer Geschichte
+       beginnt die Schicht mitten auf der Linie, deshalb wird der
+       Fahrplan-Nullpunkt beim Start gesetzt. */
+    const base = S.planBase != null ? S.planBase : planAt(line.start || 40);
+    return S.t - (planAt(S.s) - base);
   }
   function planTxt(d) {
     const v = Math.round(d);
@@ -1371,8 +1388,26 @@
   function updateHud() {
     if (!line) return;
     const nxt = nextStop();
-    $('nextStop').textContent = nxt ? nxt.name : 'Betriebshof';
-    $('nextDist').textContent = nxt ? Math.max(0, Math.round(nxt.s - S.s)) + ' m' : 'Ende';
+    $('nextStop').textContent = nxt ? nxt.name : (S.story ? 'Ziel: ' + S.story.toName : 'Betriebshof');
+    $('nextDist').textContent = nxt ? Math.max(0, Math.round(nxt.s - S.s)) + ' m'
+      : (S.story ? Math.max(0, Math.round(S.story.toS - S.s)) + ' m' : 'Ende');
+
+    $('bar').classList.toggle('story', !!S.story && !S.story.done);
+    const storyRow = $('storyRow');
+    if (S.story && !S.story.done) {
+      const st0 = S.story, ch0 = st0.ch;
+      const seg = storySeg(st0);
+      const doneN = seg ? seg.served : 0;
+      const bellGoal = ch0.goals.find(g => g.key === 'bell');
+      storyRow.classList.remove('hidden');
+      $('storyTitle').textContent = 'KAP. ' + ch0.no + ' · ' + ch0.title;
+      $('storyGoal').textContent = doneN + '/' + (seg ? seg.need : 0) + ' Halte · Ziel ' +
+        Math.max(0, Math.round(st0.toS - S.s)) + ' m · ' + planTxt(planDelta()) +
+        (bellGoal ? ' · Klingel ' + st0.bells + '/' + (bellGoal.n || 2) : '');
+    } else {
+      storyRow.classList.add('hidden');
+      clearStoryBeat();
+    }
     const kmh = Math.round(S.v * 3.6);
     $('speed').textContent = kmh;
     $('speedBar').style.width = Math.min(100, (S.v / veh().vmax) * 100) + '%';
@@ -1543,7 +1578,8 @@
       showTut();
     }
   }
-  function startTutorial() {
+  async function startTutorial() {
+    await restoreStorySet();
     reset();
     S.tut = { step: 0, belled: false, sifa: false, opened: false, switched: false, done: false };
     $('start').classList.add('hidden');
@@ -1551,6 +1587,585 @@
     toast('Fahrschule · Anfahren');
     showTut();
     if (SET.voice) say('Fahrschule. Bitte anfahren.');
+  }
+
+  /* ---------------------------------------------------------- Geschichte
+     Sechs Schichten erzählen eine kleine Geschichte aus dem Dresdner
+     Straßenbahnalltag. Jede Schicht ist eine eigene Fahrt auf einem echten
+     Linienabschnitt, mit Briefing, Funksprüchen, Zielen und Auswertung. */
+  const STORY = [
+    {
+      id: 's1', no: 1, title: 'Die erste Schicht', line: '1', from: 0, to: 4,
+      weather: 'sun', night: false, double: false, vehicle: 'NGT6DD', pax: 18,
+      lead: 'Der erste Tag: vier Halte, eine Leitstelle und jede Menge Autos.',
+      goals: [
+        { key: 'stops', label: 'Alle Halte bedienen' },
+        { key: 'punct', label: 'Pünktlich in Dobritz (±45 s)' },
+        { key: 'safe', label: 'Ohne Unfall' },
+      ],
+      intro: [
+        ['Berger', 'Kurs 1, hier Leitstelle. Willkommen im Dienst. Du fährst heute allein – Tino sitzt bis Dobritz neben dir.'],
+        ['Tino', 'Keine Sorge. Hebel hoch, Türen auf, freundlich nicken. Den Rest macht Dresden von selbst.'],
+        ['Berger', 'Pflicht: alle Halte bedienen und unfallfrei ankommen. Pünktlichkeit und gute Laune geben Bonuspunkte. Und grüß die Leute.'],
+      ],
+      beats: [
+        { f: 0.12, who: 'Berger', text: 'Erster Halt: Georg-Palitzsch-Straße. Türen nicht vergessen, sonst fährt die halbe Schule mit dir weiter.' },
+        { f: 0.34, who: 'Tino', text: 'Siehst du die Autos? Die sind echte Verkehrsteilnehmer. Lieber einmal mehr bremsen als einmal zu wenig.' },
+        { f: 0.6, who: 'Berger', text: 'Ampel mit liegendem Balken heißt Halt. Das ist kein Vorschlag.' },
+        { f: 0.84, who: 'Tino', text: 'Dobritz. Da war ich mal in der Lehre. Nicht schön, aber ehrlich.' },
+      ],
+      outro: [
+        ['Berger', 'Kurs 1, Dobritz bestätigt. Sauber gefahren für den ersten Tag.'],
+        ['Tino', 'Willkommen im Team. Nächste Woche wird es nass.'],
+        ['Erzähler', 'Du schließt die Türen. Die erste Schicht ist geschafft.'],
+      ],
+    },
+    {
+      id: 's2', no: 2, title: 'Regen', line: '1', from: 14, to: 20,
+      weather: 'rain', night: false, double: false, vehicle: 'NGT6DD', pax: 24,
+      lead: 'Regen, Eingleisig und eine Fahrgastin, die keine Umwege mag.',
+      goals: [
+        { key: 'stops', label: 'Alle Halte bedienen' },
+        { key: 'punct', label: 'Pünktlich am Altmarkt (±45 s)' },
+        { key: 'mood', label: 'Stimmung mindestens 65', min: 65 },
+        { key: 'safe', label: 'Ohne Unfall' },
+      ],
+      intro: [
+        ['Berger', 'Kurs 1, Wetterlage: Dauerregen, Grip schlecht. Fahrstufe 2 reicht heute.'],
+        ['Tino', 'Gleich wird es eingleisig. Gegenbahn kommt – der Wagen hält selbst an. Kein Grund zur Panik.'],
+        ['Berger', 'In der Karcherallee steigt eine Stammfahrgastin zu. Frau Nowak, 84. Sie ist schneller als du denkst.'],
+      ],
+      beats: [
+        { f: 0.1, who: 'Nowak', text: 'Junger Mensch, Sie fahren wie mein Enkel Fahrrad – nur mit mehr Blech.' },
+        { f: 0.3, who: 'Berger', text: 'Comeniusplatz. Der eingleisige Abschnitt ist bald geschafft – bleib ruhig.' },
+        { f: 0.55, who: 'Nowak', text: 'Altmarkt, bitte. Und keine Umleitung. Ich kenne jede Straße seit 1948.' },
+        { f: 0.78, who: 'Tino', text: 'Wenn sie schimpft, meint sie es gut. Meistens.' },
+      ],
+      outro: [
+        ['Nowak', 'Geht doch. Nächste Woche fahren Sie mich wieder. Ich habe ein Abo auf Sie.'],
+        ['Berger', 'Kurs 1, Altmarkt. Du hast eine Stammfahrgastin. Das ist mehr wert als jeder Punkt.'],
+      ],
+    },
+    {
+      id: 's3', no: 3, title: 'Hitzefrei', line: '3', from: 13, to: 18,
+      weather: 'sun', night: false, double: false, vehicle: 'NGT DXDD', pax: 32,
+      lead: '38 Grad, ein empfindlicher Motor und ein Betriebsleiter inkognito.',
+      goals: [
+        { key: 'stops', label: 'Alle Halte bedienen' },
+        { key: 'punct', label: 'Pünktlich am Albertplatz (±45 s)' },
+        { key: 'motor', label: 'Motor bleibt unter 98 °C', limit: 98 },
+        { key: 'safe', label: 'Ohne Unfall' },
+      ],
+      intro: [
+        ['Berger', 'Kurs 3 heute, Postplatz bis Albertplatz. Hitzewarnung. Der Motor ist empfindlicher als die Fahrgäste.'],
+        ['Tino', 'Nicht dauerhaft Vollgas! Fahrstufe 2 hält ihn bei Laune. Über 100 Grad macht er Feierabend – du auch.'],
+        ['Berger', 'Und falls ein Herr Albrecht zusteigt: Er ist Betriebsleiter. Er sagt es nur nicht.'],
+      ],
+      beats: [
+        { f: 0.12, who: 'Albrecht', text: 'Ich fahre nur mit. Interesse halber. Ihre Fahrweise, meine ich.' },
+        { f: 0.34, who: 'Tino', text: 'Das ist er. Grauer Mantel, keine Miene. Lächle. Aber nicht zu viel.' },
+        { f: 0.58, who: 'Berger', text: 'Der Motor wird warm. 98 Grad sind die Grenze, nicht das Ziel.' },
+        { f: 0.8, who: 'Albrecht', text: 'Pünktlich, ruhig, kein Klappern. Das sage ich nicht oft.' },
+      ],
+      outro: [
+        ['Albrecht', 'Sie fahren, als hätten Sie nie etwas anderes getan. Willkommen im Betrieb.'],
+        ['Tino', 'Ich sag es doch: Der Mann hat Humor. Fast.'],
+        ['Berger', 'Kurs 3, Albertplatz. Schichtende. Und trink was, es ist heiß.'],
+      ],
+    },
+    {
+      id: 's4', no: 4, title: 'Die letzte Bahn', line: '8', from: 23, to: 31,
+      weather: 'fog', night: true, double: false, vehicle: 'NGT D8DD', pax: 9,
+      lead: 'Die letzte Bahn, Nebel über der Stadt und eine schlafende Frau Nowak.',
+      goals: [
+        { key: 'stops', label: 'Alle Halte bedienen' },
+        { key: 'punct', label: 'Pünktlich am Hauptbahnhof (±60 s)', tol: 60 },
+        { key: 'red', label: 'Kein Rotlicht überfahren' },
+        { key: 'bell', label: 'Mindestens 2× klingeln', n: 2 },
+        { key: 'safe', label: 'Ohne Unfall' },
+      ],
+      intro: [
+        ['Berger', 'Letzte Runde, Kurs 8. Nebel, Nacht, wenig Verkehr. Dafür viele müde Leute.'],
+        ['Tino', 'Die letzte Bahn ist die ehrlichste. Da fährt keiner zur Arbeit.'],
+        ['Berger', 'Frau Nowak ist an Bord und schläft. Weck sie nicht vor dem Hauptbahnhof. Und fahr vorsichtig, es ist glatt.'],
+      ],
+      beats: [
+        { f: 0.18, who: 'Nowak', text: '...nicht über die Prager Straße... da war doch was...' },
+        { f: 0.4, who: 'Berger', text: 'An der Prager Straße kreuzen Autos. Klingel hilft – auch nachts.' },
+        { f: 0.62, who: 'Tino', text: 'Hörst du das? Das ist die Stadt, wenn sie schläft.' },
+        { f: 0.85, who: 'Nowak', text: 'Hauptbahnhof? Schon? Ich hab geträumt, ich wäre zwanzig und hätte keinen Regenschirm.' },
+      ],
+      outro: [
+        ['Nowak', 'Danke, dass Sie mich nicht geweckt haben. Das war der beste Schlaf seit Jahren.'],
+        ['Berger', 'Kurs 8, Hauptbahnhof. Schichtende. Stell den Wagen ab, dann bist du frei.'],
+      ],
+    },
+    {
+      id: 's5', no: 5, title: 'Eingleisig', line: '7', from: 0, to: 7,
+      weather: 'leaf', night: false, double: false, vehicle: 'NGT D12DD', pax: 14,
+      lead: 'Weichen von Hand, Gegenbahn im eingleisigen Abschnitt – und Tino im Nacken.',
+      goals: [
+        { key: 'stops', label: 'Alle Halte bedienen' },
+        { key: 'punct', label: 'Pünktlich in Karl-Marx-Straße (±45 s)' },
+        { key: 'weiche', label: 'Keine falsche Weiche' },
+        { key: 'safe', label: 'Ohne Unfall' },
+      ],
+      intro: [
+        ['Berger', 'Kurs 7, Weixdorf bis Karl-Marx-Straße. Achtung: eingleisige Abschnitte und Weichen von Hand.'],
+        ['Tino', 'Ich steh mit meinem Kurs hinter dir. Fahr du vor, ich mach es nach. Diesmal.'],
+        ['Berger', 'Weiche falsch gestellt heißt rangieren. Also vorher schauen, nicht danach.'],
+      ],
+      beats: [
+        { f: 0.14, who: 'Tino', text: 'Die Weichen hier sind berüchtigt. Ich hab da mal eine halbe Stunde gestanden.' },
+        { f: 0.36, who: 'Berger', text: 'Gegenbahn im eingleisigen Abschnitt. Warte an der Haltlinie, sie kommt gleich durch.' },
+        { f: 0.6, who: 'Tino', text: 'Siehst du den roten Hebel? Nein? Ich auch nicht. Ich seh nur Laub.' },
+        { f: 0.82, who: 'Berger', text: 'Gleich kommt die nächste Weiche. Du machst das gut.' },
+      ],
+      outro: [
+        ['Tino', 'Sauber. Ich hab diesmal nur einmal rangiert. Du darfst stolz sein.'],
+        ['Berger', 'Kurs 7, Karl-Marx-Straße. Der Norden hat dich. Ab jetzt zählt das.'],
+      ],
+    },
+    {
+      id: 's6', no: 6, title: 'Heiligabend', line: '1', from: 21, to: 27,
+      weather: 'snow', night: true, double: true, vehicle: 'NGT D8DD', pax: 46,
+      lead: 'Heiligabend im Schnee: die letzte Fahrt des Jahres gehört Frau Nowak.',
+      goals: [
+        { key: 'stops', label: 'Alle Halte bedienen' },
+        { key: 'punct', label: 'Pünktlich am Koreanischen Platz (±45 s)' },
+        { key: 'mood', label: 'Stimmung mindestens 70', min: 70 },
+        { key: 'safe', label: 'Ohne Unfall' },
+      ],
+      intro: [
+        ['Berger', 'Kurs 1, Heiligabend. Postplatz bis Koreanischer Platz. Doppeltraktion, der Markt ist voll.'],
+        ['Tino', 'Ich fahr hinter dir. Wenn es eng wird, klingel einfach – heute hört keiner zu.'],
+        ['Nowak', 'Meine Enkelin wartet. Und ich habe Stollen dabei. Für Sie auch, wenn Sie ankommen.'],
+      ],
+      beats: [
+        { f: 0.12, who: 'Nowak', text: 'Wissen Sie, was das Schönste an der Bahn ist? Sie hält. Jeden Tag. Bei jedem Wetter.' },
+        { f: 0.34, who: 'Berger', text: 'Vorsicht, die Kreuzungen sind voll. Schnee, Autos, Glatteis – heute zählt jeder Meter.' },
+        { f: 0.56, who: 'Tino', text: 'Am Koreanischen Platz wartet Lena. Sie steht schon seit einer halben Stunde da.' },
+        { f: 0.78, who: 'Nowak', text: 'Fast zu Hause. Ich steig allein aus, keine Umstände. Aber danke.' },
+      ],
+      outro: [
+        ['Nowak', 'Frohe Weihnachten, Kurs 1. Und danke, dass Sie mich heimgebracht haben.'],
+        ['Lena', 'Sie sind der mit den Geschichten? Oma redet von nichts anderem.'],
+        ['Berger', 'Kurs 1, Schichtende. Das war die letzte Bahn in diesem Jahr. Willkommen im Team – endgültig.'],
+        ['Erzähler', 'Du schließt die Türen. Über dem Altmarkt fällt Schnee, und irgendwo klingelt eine Straßenbahn. Die Geschichte endet – der Dienst geht weiter.'],
+      ],
+    },
+  ];
+
+  let STORY_SAVE = { done: {}, best: {} };
+  try {
+    const raw = JSON.parse(localStorage.getItem('tramdd.story') || '{}');
+    STORY_SAVE.done = raw.done || {};
+    STORY_SAVE.best = raw.best || {};
+  } catch (e) {}
+  function saveStory() {
+    try { localStorage.setItem('tramdd.story', JSON.stringify(STORY_SAVE)); } catch (e) {}
+  }
+
+  let introChapterId = null, storyStarting = false, setBackup = null;
+
+  const chapterById = id => STORY.find(c => c.id === id) || null;
+  function chapterUnlocked(ch) {
+    const i = STORY.indexOf(ch);
+    return i <= 0 || !!STORY_SAVE.done[STORY[i - 1].id];
+  }
+  function chapterStop(ch, idx) {
+    const m = LINES && LINES[ch.line];
+    return m && m.stops[idx] ? m.stops[idx].name : '?';
+  }
+  function chapterKm(ch) {
+    const m = LINES && LINES[ch.line];
+    if (!m || !m.stops[ch.from] || !m.stops[ch.to]) return '';
+    return ((m.stops[ch.to].s - m.stops[ch.from].s) / 1000).toFixed(1).replace('.', ',') + ' km';
+  }
+  function chapterWeather(ch) {
+    return WX[ch.weather] ? WX[ch.weather].label + (ch.night ? ' · NACHT' : '') : '';
+  }
+  function chapterRoute(ch) {
+    return 'Linie ' + ch.line + ' · ' + chapterStop(ch, ch.from) + ' → ' + chapterStop(ch, ch.to) +
+      ' · ' + chapterKm(ch) + ' · ' + chapterWeather(ch);
+  }
+  function fmtTime(t) {
+    return Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
+  }
+
+  function storyChapterValid(ch) {
+    const m = LINES && LINES[ch.line];
+    if (!m || !Array.isArray(m.stops)) return false;
+    const a = m.stops[ch.from], b = m.stops[ch.to];
+    return !!(a && b && ch.from < ch.to && a.s < b.s);
+  }
+
+  /* Ein Ort fuer die Abschnittsregeln: dieselbe Halteliste bestimmt HUD,
+     Zielpruefung und Auswertung, damit Skip-Halte nirgends auseinanderlaufen. */
+  function storySeg(st) {
+    const ch = st.ch || st;
+    const from = stops[ch.from], to = stops[ch.to];
+    if (!from || !to || to.s <= from.s) return null;
+    const list = stops.filter(x => x.s > from.s && x.s <= to.s && !x.skip);
+    return { toS: to.s, need: list.length, served: list.filter(x => x.served).length };
+  }
+
+  function showStoryBeat(who, text) {
+    const el = $('storyBeat');
+    if (!el) return;
+    $('storyWho').textContent = who + ':';
+    $('storyText').textContent = text;
+    el.title = who + ': ' + text;
+    el.classList.remove('hidden');
+    $('storyRow').classList.add('hasBeat');
+  }
+  function clearStoryBeat() {
+    const el = $('storyBeat');
+    if (el) el.classList.add('hidden');
+    if (el) el.title = '';
+    if ($('storyRow')) $('storyRow').classList.remove('hasBeat');
+    if ($('storyWho')) $('storyWho').textContent = '';
+    if ($('storyText')) $('storyText').textContent = '';
+  }
+
+  function fillDialog(el, lines) {
+    el.innerHTML = '';
+    for (const [who, text] of lines) {
+      const p = document.createElement('p');
+      p.className = 'dl';
+      const b = document.createElement('b');
+      b.textContent = who;
+      p.appendChild(b);
+      p.appendChild(document.createTextNode(' ' + text));
+      el.appendChild(p);
+    }
+  }
+  function fillGoals(el, goals, results) {
+    el.innerHTML = '';
+    goals.forEach((g, i) => {
+      const li = document.createElement('li');
+      const res = results ? results[i] : null;
+      li.textContent = g.label + (res ? ' · ' + res.detail : '');
+      if (res) li.className = res.ok ? 'ok' : 'bad';
+      el.appendChild(li);
+    });
+  }
+
+  function paintStoryHint() {
+    const el = $('storyHint');
+    if (!el) return;
+    const done = STORY.filter(c => STORY_SAVE.done[c.id]).length;
+    const next = STORY.find(c => !STORY_SAVE.done[c.id] && chapterUnlocked(c) && storyChapterValid(c));
+    if (!done) el.textContent = 'Geschichte: sechs Schichten – von der ersten Fahrt bis Heiligabend.';
+    else if (done >= STORY.length) el.textContent = 'Geschichte abgeschlossen · alle sechs Schichten gefahren';
+    else el.textContent = 'Geschichte: ' + done + '/' + STORY.length + ' Schichten · weiter mit „' + (next ? next.title : '') + '“';
+  }
+
+  function buildStoryMenu() {
+    const list = $('chapterList');
+    list.innerHTML = '';
+    for (const ch of STORY) {
+      const done = !!STORY_SAVE.done[ch.id];
+      const valid = storyChapterValid(ch);
+      const unlocked = chapterUnlocked(ch);
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chap' + (done ? ' done' : '') + (unlocked && valid ? '' : ' locked');
+      b.disabled = !unlocked || !valid;
+      b.title = !valid ? 'Kapitel nicht verfügbar' : unlocked ? chapterRoute(ch) : 'Erst die vorige Schicht fahren';
+      const no = document.createElement('span');
+      no.className = 'cno';
+      no.textContent = String(ch.no);
+      const body = document.createElement('span');
+      body.className = 'cbody';
+      const t = document.createElement('b');
+      t.textContent = ch.title;
+      const sub = document.createElement('i');
+      sub.textContent = chapterRoute(ch);
+      body.appendChild(t);
+      body.appendChild(sub);
+      const state = document.createElement('span');
+      state.className = 'cstate';
+      state.textContent = !valid ? 'N/V' : done ? '✓ ' + (STORY_SAVE.best[ch.id] || 0) + ' P.' : unlocked ? '▶' : 'GESPERRT';
+      b.appendChild(no);
+      b.appendChild(body);
+      b.appendChild(state);
+      if (unlocked && valid) b.addEventListener('click', () => showStoryIntro(ch.id));
+      list.appendChild(b);
+    }
+    const done = STORY.filter(c => STORY_SAVE.done[c.id]).length;
+    $('storyLead').textContent = done >= STORY.length
+      ? 'Alle sechs Schichten gefahren. Die Geschichte ist zu Ende – jede Schicht lässt sich wiederholen.'
+      : 'Sechs Schichten quer durch Dresden. Jede ist eine eigene Fahrt mit eigenen Vorgaben. ' +
+        done + ' von ' + STORY.length + ' geschafft.';
+    paintStoryHint();
+  }
+
+  function openStoryMenu() {
+    buildStoryMenu();
+    $('storyMenu').classList.remove('hidden');
+    $('storyIntro').classList.add('hidden');
+    $('storyEnd').classList.add('hidden');
+  }
+
+  function showStoryIntro(id) {
+    const ch = chapterById(id);
+    if (!ch) return;
+    if (!storyChapterValid(ch)) { toast('Kapitel nicht verfügbar'); openStoryMenu(); return; }
+    introChapterId = id;
+    $('introNo').textContent = 'Schicht ' + ch.no + ' von ' + STORY.length;
+    $('introTitle').textContent = ch.title;
+    $('introRoute').textContent = chapterRoute(ch);
+    $('introLead').textContent = ch.lead;
+    fillDialog($('introDialog'), ch.intro);
+    fillGoals($('introGoals'), ch.goals, null);
+    $('storyMenu').classList.add('hidden');
+    $('storyEnd').classList.add('hidden');
+    $('storyIntro').classList.remove('hidden');
+  }
+
+  async function abortStoryStart(message) {
+    S.story = null;
+    reset();
+    await restoreStorySet();
+    openStoryMenu();
+    if (message) toast(message);
+  }
+
+  function backupStorySet() {
+    if (setBackup) return;
+    /* Vor dem Linienwechsel sichern: setLine setzt Wagen und Position neu. */
+    setBackup = {
+      weather: SET.weather, night: SET.night, double: SET.double, veh: S.veh,
+      line: S.lineId,
+    };
+  }
+
+  async function startChapter(id) {
+    const ch = chapterById(id);
+    if (!ch || storyStarting) return;
+    if (!chapterUnlocked(ch)) { toast('Erst die vorige Schicht fahren'); return; }
+    if (!storyChapterValid(ch)) { toast('Kapitel nicht verfügbar'); return; }
+    if (loading) { toast('Strecke lädt noch …'); return; }
+    backupStorySet();
+    storyStarting = true;
+    try {
+      $('storyMenu').classList.add('hidden');
+      $('storyIntro').classList.add('hidden');
+      $('storyEnd').classList.add('hidden');
+      $('end').classList.add('hidden');
+      await setLine(ch.line);
+      if (!line || S.lineId !== String(ch.line)) {
+        await abortStoryStart('Strecke nicht verfügbar');
+        return;
+      }
+      if (!applyStoryChapter(ch)) await abortStoryStart('Kapitel nicht verfügbar');
+    } catch (err) {
+      console.error(err);
+      await abortStoryStart('Strecke konnte nicht geladen werden');
+    } finally {
+      storyStarting = false;
+    }
+  }
+
+  function applyStoryChapter(ch) {
+    const m = LINES && LINES[ch.line];
+    if (!m || !storyChapterValid(ch) || S.lineId !== String(ch.line)) return false;
+    const from = stops[ch.from], to = stops[ch.to];
+    if (!from || !to || to.s <= from.s) return false;
+    if (m.stops[ch.from].name !== from.name || m.stops[ch.to].name !== to.name) return false;
+    /* Eine Baustelle darf die Zielhaltestelle nicht auslassen. */
+    to.skip = false;
+    const seg = storySeg({ ch });
+    if (!seg) return false;
+
+    SET.weather = ch.weather || 'sun';
+    SET.night = !!ch.night;
+    SET.double = !!ch.double;
+    const vn = ch.vehicle || (m && m.vehicle) || 'NGT6DD';
+    const vi = VEHICLES.findIndex(v => v.name === vn);
+    S.veh = vi >= 0 ? vi : 1;
+    syncCars();
+    buildCarChips();
+
+    S.s = Math.max(from.s + 20, tlen() + 8);
+    S.prevS = S.s; S.v = 0; S.t = 0; S.score = 0; S.pax = Math.max(0, ch.pax || 0);
+    S.started = true; S.finished = false; S.paused = false;
+    S.mot = ambientTemp(); S.motMax = S.mot; S.motCut = false; S.motWarnT = 0; S.motTrips = 0;
+    S.mood = 70; S.sifa = SIFA_MAX; S.sifaDead = false; S.tut = null;
+    S.lat = 0; S.shunt = null; S.rampDown = false; S.walkers = [];
+    S.board = 0; S.alight = 0; S.boardStop = null;
+    crossers = [];
+    for (const st of stops) {
+      st.served = st.s <= from.s + 1;
+      st.missed = false;
+      st.wait = st.skip ? 0 : st.wait0;
+    }
+    /* Zwischenfaelle vor dem Einstieg gehoeren nicht mehr zu dieser Schicht. */
+    for (const inc of incidents) inc.done = inc.s < S.s + 10;
+    S.inc = null;
+    S.decide = null;
+    S.camAng = sample(Math.max(0, S.s - tlen() / 2)).ang;
+    S.planBase = planAt(S.s);
+    S.story = {
+      ch, toS: seg.toS, toName: to.name,
+      beats: ch.beats.map(b => ({ who: b.who, text: b.text, at: S.s + b.f * (seg.toS - S.s) })),
+      beatIdx: 0, hits: 0, reds: 0, shunts: 0, bells: 0,
+      arrive: null, hintT: 0, done: false, arrived: false,
+    };
+    $('start').classList.add('hidden');
+    $('storyIntro').classList.add('hidden');
+    $('storyEnd').classList.add('hidden');
+    $('storyRow').classList.remove('hidden');
+    clearStoryBeat();
+    $('msg').className = '';
+    toast('Schicht ' + ch.no + ' · ' + ch.title);
+    showMsg('Berger: „Kurs ' + ch.line + ', gute Fahrt.“', 'story');
+    updateHud();
+    resize();
+    return true;
+  }
+
+  async function restoreStorySet() {
+    const b = setBackup;
+    if (!b) return;
+    setBackup = null;
+    /* Auch die vor der Schicht gewaehlte Linie zurueckholen; setLine setzt
+       dabei Wagen und Position neu, darum die Einstellungen danach setzen. */
+    if (b.line != null && String(b.line) !== String(S.lineId)) {
+      try {
+        await setLine(String(b.line));
+        if (String(S.lineId) !== String(b.line)) toast('Vorherige Linie konnte nicht geladen werden');
+      } catch (e) { console.error(e); }
+    }
+    SET.weather = b.weather;
+    SET.night = b.night;
+    SET.double = b.double;
+    if (typeof b.veh === 'number') S.veh = b.veh;
+    /* reset() lief noch mit dem Kapitelwetter; Motortemperatur an das
+       wiederhergestellte Wetter anpassen. */
+    const mt = ambientTemp();
+    S.mot = mt; S.motMax = mt; S.motCut = false; S.motWarnT = 0; S.motTrips = 0;
+    syncCars();
+    buildCarChips();
+    saveSet();
+    buildSettings();
+    updateHud();
+  }
+
+  async function leaveStory() {
+    ctxHide();
+    S.story = null;
+    reset();
+    await restoreStorySet();
+    toast('Geschichte verlassen · freie Fahrt');
+  }
+
+  async function exitStoryRun() {
+    S.story = null;
+    reset();
+    await restoreStorySet();
+    openStoryMenu();
+  }
+
+  function restartShift() {
+    if (S.story) { startChapter(S.story.ch.id); return; }
+    reset();
+  }
+
+  function storyGoal(g, r) {
+    const out = (ok, detail) => ({ key: g.key, label: g.label, ok: !!ok, detail });
+    switch (g.key) {
+      case 'stops': return out(r.served >= r.need, r.served + '/' + r.need + ' Halte');
+      case 'punct': { const tol = g.tol || 45; return out(Math.abs(r.punct) <= tol, planTxt(r.punct)); }
+      case 'safe': return out(r.hits === 0, r.hits ? r.hits + (r.hits === 1 ? ' Unfall' : ' Unfälle') : 'unfallfrei');
+      case 'motor': { const lim = g.limit || 98; return out(r.motor < lim, 'max. ' + r.motor + ' °C'); }
+      case 'mood': { const min = g.min || 65; return out(r.mood >= min, r.mood + ' Stimmung'); }
+      case 'red': return out(r.reds === 0, r.reds ? r.reds + '× Rotlicht' : 'kein Rotlicht');
+      case 'bell': { const n = g.n || 2; return out(r.bells >= n, r.bells + '/' + n + '× geklingelt'); }
+      case 'weiche': return out(r.shunts === 0, r.shunts ? r.shunts + '× rangiert' : 'alle Weichen richtig');
+      default: return out(true, '');
+    }
+  }
+
+  function storyResult() {
+    const st = S.story;
+    if (!st) return null;
+    const ch = st.ch;
+    const seg = storySeg(st);
+    const served = seg ? seg.served : 0;
+    const snap = st.arrive;
+    const r = {
+      served, need: seg ? seg.need : 0,
+      punct: snap ? snap.punct : planDelta(),
+      mood: snap ? snap.mood : Math.round(S.mood),
+      hits: snap ? snap.hits : st.hits,
+      reds: snap ? snap.reds : st.reds,
+      shunts: snap ? snap.shunts : st.shunts,
+      bells: snap ? snap.bells : st.bells,
+      motor: snap ? snap.motor : Math.round(S.motMax),
+      time: snap ? snap.t : S.t,
+    };
+    return { r, results: ch.goals.map(g => storyGoal(g, r)) };
+  }
+
+  function endChapter(arrived) {
+    const st = S.story;
+    if (!st || st.done) return;
+    st.done = true;
+    S.finished = true;
+    S.v = 0;
+    clearStoryBeat();
+    const res = storyResult();
+    const missing = Math.max(0, res.r.need - res.r.served);
+    /* Gewertet wird nur: Ziel bedient, alle vorgesehenen Halte bedient, kein
+       Unfall. Die uebrigen Vorgaben (Punkt, Motor, Stimmung, ...) sind Bonus.
+       Der Unfall-Check haengt nicht an der Praesentation der Ziele. */
+    const completed = !!arrived && missing === 0 && res.r.hits === 0;
+    st.arrived = completed;
+    const met = res.results.filter(x => x.ok).length;
+    const bonus = completed ? 100 + met * 60 : 0;
+    if (completed) {
+      S.score += bonus;
+      CAREER.points += Math.max(0, S.score);
+      CAREER.trips++;
+      CAREER.best[st.ch.line] = Math.max(CAREER.best[st.ch.line] || 0, S.score);
+      saveCareer();
+      STORY_SAVE.done[st.ch.id] = true;
+      STORY_SAVE.best[st.ch.id] = Math.max(STORY_SAVE.best[st.ch.id] || 0, S.score);
+      saveStory();
+      paintStoryHint();
+    }
+    const i = STORY.indexOf(st.ch);
+    const nxt = completed ? STORY[i + 1] : null;
+    const status = completed ? 'geschafft' : arrived ? (missing ? 'unvollständig' : 'Unfall') : 'abgebrochen';
+    $('endNo').textContent = 'Schicht ' + st.ch.no + ' · ' + status;
+    $('endTitle').textContent = st.ch.title;
+    $('endStats').textContent = completed
+      ? 'Linie ' + st.ch.line + ' · ' + fmtTime(res.r.time) + ' · ' + S.score + ' Punkte · ' +
+        met + '/' + res.results.length + ' Ziele · Schichtbonus +' + bonus
+      : arrived
+        ? missing
+          ? 'Das Ziel ist erreicht, aber ' + missing + (missing === 1 ? ' Halt fehlt' : ' Halte fehlen') +
+            '. Die Schicht zählt nicht – versuch es noch einmal.'
+          : 'Das Ziel ist erreicht, aber mit ' + (res.r.hits || 1) +
+            (res.r.hits === 1 ? ' Unfall' : ' Unfällen') +
+            '. Die Schicht zählt nicht – versuch es noch einmal.'
+        : 'Das Ziel wurde nicht erreicht. Die Schicht zählt nicht – versuch es noch einmal.';
+    fillGoals($('endGoals'), st.ch.goals, res.results);
+    fillDialog($('endDialog'), completed ? st.ch.outro
+      : arrived
+        ? missing
+          ? [['Berger', 'Kurs ' + st.ch.line + ', das Ziel ist da, aber ' + missing +
+              (missing === 1 ? ' Halt fehlt' : ' Halte fehlen') + '. So zählt die Schicht nicht. Nochmal, von vorn.']]
+          : [['Berger', 'Kurs ' + st.ch.line + ', das Ziel ist da, aber du hattest einen Unfall. So zählt die Schicht nicht. Nochmal, von vorn.']]
+        : [['Berger', 'Kurs ' + st.ch.line + ', du hast das Ziel verpasst. Die Schicht zählt nicht. Nochmal, von vorn.']]);
+    $('btnNextChapter').textContent = !completed ? 'NOCHMAL' : nxt ? 'WEITER · KAP. ' + nxt.no : 'ZUR GESCHICHTE';
+    $('btnToStory').textContent = 'KAPITEL';
+    $('storyEnd').classList.remove('hidden');
+    $('storyRow').classList.add('hidden');
+    updateHud();
+    if (completed) toast('Schicht geschafft · +' + bonus); else toast('Schicht nicht gewertet');
   }
 
   function ctxShow(title, sub, buttons, modal) {
@@ -1588,7 +2203,9 @@
     S.alight = 0; S.board = 0; S.boardStop = null; S.msgT = 0; S.flavorT = 30;
     S.mood = 70; S.sifa = SIFA_MAX; S.sifaDead = false; S.sand = 0; S.sandCd = 0;
     S.lat = 0; S.shunt = null; S.rampDown = false; S.crossT = 8; S.contactCd = 0;
-    S.mot = 40; S.motMax = 40; S.motCut = false; S.motWarnT = 0; S.motTrips = 0; S.carHitT = 0;
+    const mt0 = ambientTemp();
+    S.mot = mt0; S.motMax = mt0; S.motCut = false; S.motWarnT = 0; S.motTrips = 0; S.carHitT = 0;
+    S.story = null; S.planBase = planAt(S.s);
     crossers = [];
     LEV.val = LEV.thr = LEV.brk = 0; paintLever();
     S.camAng = sample(S.s - tlen() / 2).ang;
@@ -1605,6 +2222,11 @@
     ctxHide();
     $('end').classList.add('hidden');
     $('tut').classList.add('hidden');
+    $('storyRow').classList.add('hidden');
+    clearStoryBeat();
+    $('storyEnd').classList.add('hidden');
+    $('storyIntro').classList.add('hidden');
+    $('storyMenu').classList.add('hidden');
     $('start').classList.remove('hidden');
     $('msg').className = '';
     $('btnPause').textContent = 'Pause';
@@ -1851,6 +2473,7 @@
       const hw = c.kind === 'car' ? 2.3 : c.kind === 'bike' ? 0.95 : 0.4;
       const body = c.s > S.s - tlen() - 1 && c.s < S.s + 1;
       if (!c.yield && body && Math.abs(c.off - TRACK_OFF) < 1.325 + hw && S.v > 1.5) {
+        if (S.story) S.story.hits++;
         S.score -= 120;
         S.mood = Math.max(0, S.mood - 18);
         S.v = 0;
@@ -1975,6 +2598,39 @@
     if (st && S.v < 0.25 && anyOpenCarOnPlatform(st)) serveStop(st);
     updateWalkers(dt);
 
+    /* Geschichte: Funksprueche und Ziel der Schicht */
+    if (S.story && !S.story.done) {
+      const sr = S.story;
+      while (sr.beatIdx < sr.beats.length && S.s >= sr.beats[sr.beatIdx].at) {
+        const b = sr.beats[sr.beatIdx++];
+        showMsg(b.who + ': „' + b.text + '“', 'story');
+        showStoryBeat(b.who, b.text);
+        if (SET.voice) say(b.text);
+      }
+      const dest = stops[sr.ch.to];
+      if (dest && dest.served) {
+        /* Mit dem Bedienen der Zielhaltestelle endet die Schicht sofort.
+           Ankunftswerte werden vorher eingefroren, damit nichts nach dem
+           Ziel noch Punkte, Klingelzaehler oder Unfaelle veraendert. */
+        if (!sr.arrive) {
+          sr.arrive = {
+            t: S.t, punct: planDelta(), mood: Math.round(S.mood),
+            motor: Math.round(S.motMax), hits: sr.hits, reds: sr.reds,
+            shunts: sr.shunts, bells: sr.bells,
+          };
+        }
+        endChapter(true);
+        return;
+      } else {
+        if (dest && Math.abs(S.s - dest.s) <= STOP_WIN && S.v < 0.25 &&
+            (!sr.hintT || S.t - sr.hintT > 8)) {
+          sr.hintT = S.t;
+          toast('Zielhaltestelle: Türen öffnen');
+        }
+        if (S.s > sr.toS + 45) { endChapter(false); return; }
+      }
+    }
+
     /* Vorrangschaltung */
     for (const g of signals) {
       if (!g.prio && g.s > S.s && g.s - S.s < 150 && S.v > 6) {
@@ -1987,6 +2643,7 @@
       if (S.prevS < g.s && S.s >= g.s) {
         const asp = signalAspect(g);
         if (asp === 'halt' && S.signalFail <= 0) {
+          if (S.story) S.story.reds++;
           S.score -= 50; S.fines++;
           S.mood = Math.max(0, S.mood - 4);
           toast('Rotlicht überfahren · −50');
@@ -2001,6 +2658,7 @@
       if (sw.set !== sw.req && S.s > sw.s - 1.5) {
         if (!sw.penalized) {
           sw.penalized = true; S.score -= 80;
+          if (S.story) S.story.shunts++;
           S.shunt = { sw, sign: sw.req === 'L' ? 1 : -1, phase: 'in' };
           S.v = Math.min(S.v, 3);
           toast('Weiche falsch · in die Abstellung');
@@ -2061,6 +2719,7 @@
         S.v = Math.min(S.v, Math.max(0, a2.v - 1));
         if (S.contactCd <= 0) {
           S.contactCd = 6;
+          if (S.story) S.story.hits++;
           S.score -= 60;
           S.mood = Math.max(0, S.mood - 6);
           toast('Zu dicht aufgefahren · −60');
@@ -2080,6 +2739,7 @@
       S.missT = 1;
       for (const stop of stops) {
         if (stop.served || stop.skip || stop.missed) continue;
+        if (S.story && stop.s > S.story.toS + 2) continue;
         /* Erst wenn der ganze Zug am Bahnsteig vorbei ist. */
         if (S.s - tlen() > stop.s + 12) {
           stop.missed = true;
@@ -2092,7 +2752,7 @@
     if (S.pax > 0 && Math.random() < dt * 0.05) S.mood = Math.min(100, S.mood + 0.4);
     S.mood = Math.max(0, Math.min(100, S.mood));
 
-    if (S.s >= total - 1 && S.v < 0.1) finish();
+    if (!S.story && S.s >= total - 1 && S.v < 0.1) finish();
   }
 
   function finish() {
@@ -2109,7 +2769,7 @@
     const lvl = level();
     $('endText').textContent =
       `${served} von ${stops.length} Halten · ${S.pax} Fahrgäste · ` +
-      `${Math.floor(S.t / 60)}:${String(Math.floor(S.t % 60)).padStart(2, '0')} · ` +
+      `${fmtTime(S.t)} · ` +
       `${planTxt(d)} · Motor max ${Math.round(S.motMax)}° · Stimmung ${Math.round(S.mood)} · ${S.score} Punkte ` +
       `(Pünktlichkeit +${punct}, Stimmung +${moodBonus}) · Karriere: ${lvl}`;
     $('end').classList.remove('hidden');
@@ -2170,6 +2830,7 @@
   }
 
   function setVehicle(i) {
+    if (S.story) { toast('Fahrzeug ist für diese Schicht vorgegeben'); return; }
     let n = 0;
     do {
       S.veh = (i + VEHICLES.length) % VEHICLES.length;
@@ -2288,9 +2949,14 @@
     else if (k >= '7' && k <= '9') toggleCar(+k - 7);
     else if (k === '0') toggleCar(3);
     else if (k >= '1' && k <= '5') setVehicle(+k - 1);
-    else if (k === 'r' || k === 'R') reset();
+    else if (k === 'r' || k === 'R') restartShift();
     else if (k === '+' || k === '=') S.zoom = Math.min(9, S.zoom * 1.12);
     else if (k === '-' || k === '_') S.zoom = Math.max(1.2, S.zoom / 1.12);
+    else if (k === 'Escape') {
+      if (!$('storyIntro').classList.contains('hidden')) $('btnIntroBack').click();
+      else if (!$('storyMenu').classList.contains('hidden')) $('storyMenu').classList.add('hidden');
+      else if (!$('ctx').classList.contains('hidden')) ctxHide();
+    }
   });
   addEventListener('keyup', (e) => {
     const k = e.key;
@@ -2410,6 +3076,7 @@
       `Karriere: Level ${level()} · ${CAREER.points} Punkte · ${CAREER.trips} ${CAREER.trips === 1 ? 'Fahrt' : 'Fahrten'}` +
       (CAREER.best[S.lineId] ? ` · Bestwert Linie ${S.lineId}: ${CAREER.best[S.lineId]}` : '') +
       (CAREER.points >= 3000 ? ' · Tatra freigeschaltet' : ` · Tatra ab 3000 Punkten`);
+    paintStoryHint();
   }
   function paintSettings() {
     for (const b of $('setRows').querySelectorAll('button')) {
@@ -2437,7 +3104,26 @@
 
   function bind() {
     $('btnTut').addEventListener('click', startTutorial);
-    $('btnGo').addEventListener('click', () => {
+    $('btnStory').addEventListener('click', openStoryMenu);
+    $('btnStoryBack').addEventListener('click', () => $('storyMenu').classList.add('hidden'));
+    $('btnIntroGo').addEventListener('click', () => { if (introChapterId) startChapter(introChapterId); });
+    $('btnIntroBack').addEventListener('click', () => {
+      if (S.story) exitStoryRun();
+      else { $('storyIntro').classList.add('hidden'); openStoryMenu(); }
+    });
+    $('btnNextChapter').addEventListener('click', () => {
+      const st = S.story;
+      if (!st) { openStoryMenu(); return; }
+      if (!st.arrived) { startChapter(st.ch.id); return; }
+      const i = STORY.indexOf(st.ch);
+      if (STORY[i + 1]) showStoryIntro(STORY[i + 1].id);
+      else exitStoryRun();
+    });
+    $('btnToStory').addEventListener('click', exitStoryRun);
+    $('btnGo').addEventListener('click', async () => {
+      if (S.story) { S.story = null; await restoreStorySet(); }
+      $('storyRow').classList.add('hidden');
+      clearStoryBeat();
       $('start').classList.add('hidden');
       S.started = true;
       S.prevS = S.s;
@@ -2449,6 +3135,14 @@
     $('btnDoor').addEventListener('click', (e) => { e.preventDefault(); toggleDoors(); });
     $('btnAgain').addEventListener('click', reset);
     $('btnLine').addEventListener('click', () => {
+      if (S.story) {
+        S.decide = { t: 0 };
+        ctxShow('Schicht beenden?', 'Der Fortschritt dieser Schicht geht verloren.', [
+          { label: 'WEITERFAHREN', fn: () => {} },
+          { label: 'BEENDEN', primary: true, fn: leaveStory },
+        ], true);
+        return;
+      }
       S.started = false;
       buildSettings();
       $('start').classList.remove('hidden');
@@ -2546,6 +3240,11 @@
         Math.abs(sc.d - c.dRoad) < 20).length,
     })),
     get walkers() { return S.walkers; }, get tut() { return S.tut; },
+    story: {
+      list: STORY, save: STORY_SAVE, start: startChapter, open: openStoryMenu,
+      unlocked: chapterUnlocked, end: endChapter, leave: leaveStory,
+      get active() { return S.story; }, result: () => storyResult(),
+    },
     get total() { return total; },
     get bedSegs() { return bedSegs; },
     get toasts() { return toastLog; },

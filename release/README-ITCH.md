@@ -1,7 +1,7 @@
 # itch.io – Straßenbahn Dresden (HTML5)
 
 ## Paket
-`release/linie-1-itch.zip` (2,4 MB, 8,1 MB entpackt) – Wurzelverzeichnis enthält `index.html`,
+`release/linie-1-itch.zip` (2,5 MB, 8,2 MB entpackt) – Wurzelverzeichnis enthält `index.html`,
 `css/`, `js/`, `assets/`. Kein Server, keine externen Requests, läuft offline im Browser.
 
 Enthält `assets/world/lines.json` und `assets/game/map_<linie>.json` für alle zwölf Linien.
@@ -20,9 +20,16 @@ Embed: **1280 × 720** oder *fullscreen*.
 **Titel:** Straßenbahn Dresden – Der Simulator
 
 **Kurzbeschreibung:** Zwölf Dresdner Straßenbahnlinien auf echtem Gleisnetz: Fahrplan, Sifa,
-Weichen, Rangieren, Wetter, Fahrgäste – Pixelart im Querformat mit Karriere.
+Weichen, Rangieren, Wetter, Fahrgäste – Pixelart im Querformat mit Karriere und der Geschichte
+„Sechs Schichten“.
 
 **Beschreibung:**
+> **Geschichte „Sechs Schichten“:** sechs kurze, zusammenhängende Schichten mit Briefing,
+> Funksprüchen und Zielvorgaben – vom ersten Tag in Prohlis über Regen, Hitze und Nachtfahrt
+> bis zur letzten Fahrt an Heiligabend. Gewertet wird eine Schicht, wenn alle vorgesehenen
+> Halte bedient sind und kein Unfall passiert; Fortschritt und Bestwerte werden gespeichert,
+> jede geschaffte Schicht schaltet die nächste frei.
+>
 > Alle Linien 1–4 und 6–13, jede auf ihrem echten Gleisverlauf: 12 bis 33 km, 26 bis 66 Halte.
 >
 > Die Kamera sitzt am Wagen und dreht mit der Fahrtrichtung – der Zug bleibt immer senkrecht in
@@ -68,7 +75,7 @@ Weichen, Rangieren, Wetter, Fahrgäste – Pixelart im Querformat mit Karriere.
 TÜREN-Knopf rechts · WEICHE ◀ ▶ und SIFA/SAND unten · W1–W4 für einzelne Wagen ·
 KAM/FOTO/TON/KLL rechts · W/↑ und S/↓ auf der Tastatur · Z/X Weiche links/rechts · F Sifa ·
 K Klingel · G Sanden · 7–0 Türen Wagen 1–4 · C Kamera · V Foto · M Ansagen · B rangieren ·
-FAHRSCHULE im Startbild ·
+GESCHICHTE/FAHRSCHULE im Startbild · Esc Kapitel schließen ·
 1–5 Wagentyp · Linienknopf oben links (auch Wetter, Nacht, Doppeltraktion, Kamera, Ansagen) ·
 R neu · +/− Zoom · P Pause
 

@@ -2,18 +2,18 @@
 
 Ein detailverliebter 2D-Pixelart-Straßenbahn-Simulator für das Dresdner Netz – komplett im Browser, ohne Build-Werkzeuge, ohne Server.
 
-Du übernimmst einen Kurs der Linie 1 (und elf weiterer DVB-Linien), hältst den Fahrplan, quittierst die Sifa, bedienst Türen und Rollstuhlrampe, stellst Weichen selbst, achtest auf die Straßenbahn-Signale (Fs), rangierst nach einem Fehler zurück – und grüßt unterwegs die Kolleginnen und Kollegen.
+Du übernimmst einen Kurs der Linie 1 (und elf weiterer DVB-Linien), hältst den Fahrplan, quittierst die Sifa, bedienst Türen und Rollstuhlrampe, stellst Weichen selbst, achtest auf die Straßenbahn-Signale (Fs), rangierst nach einem Fehler zurück – und grüßt unterwegs die Kolleginnen und Kollegen. In der Geschichte **„Sechs Schichten“** fährst du vom ersten Tag im Depot bis Heiligabend; danach geht es frei auf jeder Linie weiter.
 
 ## Spielen
 
-Einfach `index.html` über einen beliebigen Webserver ausliefern (ES-Module brauchen HTTP):
+Einfach `game.html` über einen beliebigen Webserver ausliefern (die Streckendaten werden per HTTP geladen):
 
 ```bash
 python3 -m http.server 3002
-# danach http://localhost:3002 öffnen
+# danach http://localhost:3002/game.html öffnen
 ```
 
-Fertiges itch.io-Paket: `release/strassenbahn-dresden.zip` (HTML-Spiel, Einstiegspunkt `index.html` im Zip-Wurzelverzeichnis). Store-Text und Upload-Notizen stehen in `release/README-ITCH.md`.
+Fertiges itch.io-Paket: `release/linie-1-itch.zip` (HTML-Spiel; im Zip-Wurzelverzeichnis heißt der Einstiegspunkt `index.html`, im Quellordner `game.html`). Store-Text und Upload-Notizen stehen in `release/README-ITCH.md`.
 
 ## Netzkarte (ganze Stadt)
 
@@ -26,6 +26,29 @@ python3 tools/geo/city_tiles.py     # fehlende Kacheln holen + rendern (wiederau
 python3 tools/geo/city_overview.py  # Übersicht aus allen Kacheln neu bauen
 python3 tools/geo/corridor.py       # Korridor-Maske für die Innenstadtkarte
 ```
+
+## Geschichte: Sechs Schichten
+
+Eine kleine Kampagne führt in sechs Schichten durch den Dresdner Alltag: vom ersten Tag im
+Depot über Regen, Hitze, Nacht und Eingleisigkeit bis zur letzten Fahrt an Heiligabend.
+Leitstelle Berger, Kollege Tino und die Stammfahrgastin Frau Nowak begleiten die Fahrten.
+
+| # | Schicht | Linie | Abschnitt | Vorgaben |
+| --- | --- | --- | --- | --- |
+| 1 | Die erste Schicht | 1 | Prohlis → S-Bahnhof Dobritz | alle Halte, pünktlich, unfallfrei |
+| 2 | Regen | 1 | Karcherallee → Altmarkt | alle Halte, pünktlich, Stimmung ≥ 65, unfallfrei |
+| 3 | Hitzefrei | 3 | Postplatz → Albertplatz | alle Halte, pünktlich, Motor unter 98 °C, unfallfrei |
+| 4 | Die letzte Bahn | 8 | Postplatz → Hauptbahnhof | alle Halte, pünktlich, kein Rotlicht, 2× klingeln, unfallfrei |
+| 5 | Eingleisig | 7 | Weixdorf → Karl-Marx-Straße | alle Halte, pünktlich, keine falsche Weiche, unfallfrei |
+| 6 | Heiligabend | 1 | Postplatz → Koreanischer Platz | alle Halte, pünktlich, Stimmung ≥ 70, unfallfrei (Doppeltraktion) |
+
+Start im Startbild über **GESCHICHTE**. Jede Schicht beginnt mit einem Briefing und
+Funksprüchen unterwegs und endet an der Zielhaltestelle mit der Auswertung. Gewertet wird
+sie, wenn die Zielhaltestelle bedient, alle vorgesehenen Halte angefahren und kein Unfall
+passiert ist; die übrigen Vorgaben bringen Bonuspunkte. Geschaffte Schichten schalten die nächste frei,
+Bestwert und Fortschritt liegen in `localStorage` (`tramdd.story`). Die Schichten sind Abschnitte der echten Linien; Wetter, Uhrzeit und
+Fahrzeug sind vorgegeben, alle anderen Einstellungen bleiben unverändert. **R** startet die
+laufende Schicht neu, **Esc** schließt Kapitelauswahl oder Briefing.
 
 ## Spiel (game.html)
 
@@ -114,6 +137,9 @@ echten OSM-Gleisen mit `python3 tools/geo/single_track.py` (schreibt `single` in
 - **Türen pro Wagen**: **TÜREN** öffnet nur die Wagen, die am Bahnsteig stehen; mit **W1–W4**
   (Tasten **7–0**) lassen sich einzelne Wagen öffnen und schließen. Ein Wagen neben dem Bahnsteig
   ist im HUD orangefarben umrandet – seine Tür zu öffnen kostet 25 Punkte.
+- **Geschichte „Sechs Schichten“**: sechs kurze, zusammenhängende Fahrten mit Briefing,
+  Funksprüchen, Zielvorgaben und Auswertung – vom ersten Tag bis Heiligabend. Der Fortschritt
+  wird gespeichert, jede geschaffte Schicht schaltet die nächste frei.
 - **Fahrschule**: im Startbild **FAHRSCHULE** – sechs Schritte von Anfahren über Klingel, Sifa,
   Zielbremsen und Türen bis zur Weiche; am Ende gibt es 200 Punkte.
 - **Verkehr und Fahrgäste**: Autos fahren auf den Straßen aus den OSM-Daten, kreuzen die Gleise
@@ -238,13 +264,10 @@ Steuerung: `W`/`↑` Gas, `S`/`↓` Bremse, `D` Türen, `Leertaste` Notbremse, `
 ## Aufbau
 
 ```
-index.html        HUD, Menü, Auswertung
-css/style.css     Pixel-HUD, Layout
-js/data.js        Netz-Daten (Knoten, Kanten, Linien, Landmarken, Sprüche)
-js/net.js         Graph, Dijkstra, Geometrie
-js/render.js      Canvas-Rendering (Karte, Fahrzeuge, Signale, Weichen)
+game.html         HUD, Menü, Auswertung
+css/game.css      Pixel-HUD, Layout
 js/game.js        Spielzustand, Fahrphysik, Türen, Events, HUD, Eingabe
-js/audio.js       WebAudio (Gong, Klingel, Signal)
+assets/           Netz-, Strecken- und Bilddaten
 ```
 
 Die Karte ist eine spielbare, schematische Zeichnung des Dresdner Netzes – keine maßstabsgetreue Vermessung. Linienverläufe orientieren sich an den DVB-Linienübersichten (Stand Januar 2026); Zwischenhalte sind auf die wichtigen beschränkt.

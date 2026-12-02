@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#05080a">
 <title>Straßenbahn Dresden</title>
-<meta name="build" content="v23">
+<meta name="build" content="v26">
 <link rel="stylesheet" href="css/game.css">
 </head>
 <body>
@@ -33,6 +33,11 @@
         <b id="prioChip" class="chip ok hidden">VORRANG</b>
         <b id="wxChip" class="chip">SONNE</b>
         <i class="mood" title="Fahrgaststimmung"><s id="moodBar"></s></i>
+      </div>
+      <div class="brow3 hidden" id="storyRow">
+        <b id="storyTitle">KAP. 1</b>
+        <span id="storyBeat" class="hidden"><b id="storyWho"></b><i id="storyText"></i></span>
+        <span id="storyGoal">—</span>
       </div>
     </div>
 
@@ -95,7 +100,9 @@
         <h1>STRASSENBAHN DRESDEN</h1>
         <div class="pick" id="linePick"></div>
         <p id="lineInfo" class="info"></p>
-        <div class="goRow"><button id="btnGo">ABFAHREN</button><button id="btnTut">FAHRSCHULE</button></div>
+        <div class="goRow"><button id="btnStory">GESCHICHTE</button></div>
+        <p class="storyHint" id="storyHint">Sechs Schichten – von der ersten Fahrt bis Heiligabend.</p>
+        <div class="goRow"><button id="btnGo">FREIE FAHRT</button><button id="btnTut">FAHRSCHULE</button></div>
         <div class="sets" id="setRows"></div>
         <p class="career" id="career"></p>
         <ul class="keys">
@@ -113,6 +120,40 @@
         <h1>BETRIEBSHOF</h1>
         <p id="endText"></p>
         <button id="btnAgain">NOCHMAL</button>
+      </div>
+    </div>
+
+    <div id="storyMenu" class="overlay hidden">
+      <div class="card storyCard">
+        <span class="chapNo">Geschichte</span>
+        <h1>SECHS SCHICHTEN</h1>
+        <p class="route" id="storyLead"></p>
+        <div class="chapters" id="chapterList"></div>
+        <div class="goRow"><button id="btnStoryBack">ZURÜCK</button></div>
+      </div>
+    </div>
+
+    <div id="storyIntro" class="overlay hidden">
+      <div class="card storyCard">
+        <span class="chapNo" id="introNo"></span>
+        <h1 id="introTitle"></h1>
+        <p class="route" id="introRoute"></p>
+        <p class="chapLead" id="introLead"></p>
+        <div class="dialog" id="introDialog"></div>
+        <ul class="goals" id="introGoals"></ul>
+        <p class="goalHint">Pflicht: alle Halte + ohne Unfall · weitere Ziele = Bonus</p>
+        <div class="goRow"><button id="btnIntroGo">SCHICHT BEGINNEN</button><button id="btnIntroBack">ZURÜCK</button></div>
+      </div>
+    </div>
+
+    <div id="storyEnd" class="overlay hidden">
+      <div class="card storyCard">
+        <span class="chapNo" id="endNo"></span>
+        <h1 id="endTitle"></h1>
+        <p class="route" id="endStats"></p>
+        <ul class="goals" id="endGoals"></ul>
+        <div class="dialog" id="endDialog"></div>
+        <div class="goRow"><button id="btnNextChapter">WEITER</button><button id="btnToStory">KAPITEL</button></div>
       </div>
     </div>
   </div>
