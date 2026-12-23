@@ -13,12 +13,16 @@ if [ "${1:-}" = "--dry-run" ]; then
 fi
 
 KEY="${BUTLER_API_KEY:-${Itch_Api_Key:-${Itch:-}}}"
+KEYFILE="${ITCH_KEY_FILE:-$HOME/.config/strassenbahn/itch.key}"
+if [ -z "$KEY" ] && [ -r "$KEYFILE" ]; then
+  KEY="$(tr -d '[:space:]' < "$KEYFILE")"
+fi
 if [ -z "$KEY" ]; then
-  echo "Kein API-Key gefunden (BUTLER_API_KEY, Itch_Api_Key oder Itch)." >&2
+  echo "Kein API-Key gefunden (BUTLER_API_KEY, Itch_Api_Key, Itch oder $KEYFILE)." >&2
   exit 1
 fi
 
-# butler kommt von https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
+# butler: https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default (macOS arm64: darwin-arm64)
 BUTLER="${BUTLER_BIN:-$HOME/bin/butler}"
 if [ ! -x "$BUTLER" ]; then
   echo "butler nicht gefunden: $BUTLER" >&2

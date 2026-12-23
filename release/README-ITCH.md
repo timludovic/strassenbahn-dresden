@@ -1,15 +1,18 @@
 # itch.io – Straßenbahn Dresden (HTML5)
 
 ## Paket
-`release/linie-1-itch.zip` (2,5 MB, 8,2 MB entpackt) – Wurzelverzeichnis enthält `index.html`,
+`release/linie-1-itch.zip` (2,5 MB, 8,4 MB entpackt) – Wurzelverzeichnis enthält `index.html`,
 `css/`, `js/`, `assets/`. Kein Server, keine externen Requests, läuft offline im Browser.
 
-Enthält `assets/world/lines.json` und `assets/game/map_<linie>.json` für alle zwölf Linien.
+Enthält `assets/world/lines.json`, `assets/game/landmarks.json` und `assets/game/map_<linie>.json`
+für alle zwölf Linien.
 Das Zip ist Build-Ausgabe und steht nicht im Repo (siehe `.gitignore`).
 Neu bauen: `python3 tools/itch_build.py` – hochladen: `bash tools/itch_publish.sh`
-(Key aus `BUTLER_API_KEY`, `Itch_Api_Key` oder `Itch`, Ziel `timludovic/tramsim:html5`).
+(Key aus `BUTLER_API_KEY`, `Itch_Api_Key` oder `Itch`, oder aus `~/.config/strassenbahn/itch.key`;
+Ziel `timludovic/tramsim:html5`).
 butler selbst: `https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default`
-(die alte Domain `broth.itch.ovh` löst nicht mehr auf) nach `~/bin/butler`.
+(für macOS arm64 `.../butler/darwin-arm64/...`; die alte Domain `broth.itch.ovh` löst nicht mehr auf)
+nach `~/bin/butler` (dort liegen auch `7z.so` und `libc7zip.dylib`).
 Die Version steht im `<meta name="build">` von `game.html` und erscheint im Startbild.
 
 ## Hochladen
