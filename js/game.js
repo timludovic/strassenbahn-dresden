@@ -82,7 +82,10 @@
   function saveCareer() { try { localStorage.setItem('tramdd.career', JSON.stringify(CAREER)); } catch (e) {} }
   const level = () => 1 + Math.floor(CAREER.points / 2500);
 
-  let W = 192, H = 108;
+  /* Interne Auflösung: 192x108 bleibt der Maßstab (K=1). K steigt je nach
+     Bildschirmgröße auf 2 bis 3, damit die Kanten feiner werden, aber die
+     Pixelstruktur (image-rendering: pixelated) erhalten bleibt. */
+  let W = 384, H = 216, K = 2;
   let LINES = null, line = null, map = null;
   let segs = [], total = 0, lineCol = '#48c06d';
   let loading = false;
@@ -1233,9 +1236,9 @@
     const bar = $('bar').getBoundingClientRect();
     const hud = $('hud').getBoundingClientRect();
     const k = W / (st.width || W);
-    const top = Math.max(0, (bar.bottom - st.top) * k + 2);
-    const bot = Math.min(H, (hud.top - st.top) * k - 2);
-    return { top, bot, cy: (top + bot) / 2, h: Math.max(34, bot - top) };
+    const top = Math.max(0, (bar.bottom - st.top) * k + 2 * K);
+    const bot = Math.min(H, (hud.top - st.top) * k - 2 * K);
+    return { top, bot, cy: (top + bot) / 2, h: Math.max(34 * K, bot - top) };
   }
 
   function drawWorld() {
@@ -1503,7 +1506,7 @@
        rendert intern klein, deshalb Mindestgroesse auf dem Schirm. Die
        Innenkante bleibt 2,55 m neben der Gleismitte, das Gehaeuse waechst
        nach aussen. */
-    const k = Math.max(1, Math.min(2.4, 22 / (4.6 * S.zoom)));
+    const k = Math.max(1, Math.min(2.4, 22 * K / (4.6 * S.zoom)));
     for (const g of signals) {
       if (g.s < S.s - 160 || g.s > S.s + 280) continue;
       /* Das Gehaeuse steht quer zum Gleis: der liegende Balken liegt damit
@@ -1585,7 +1588,7 @@
   /* Rote und gruene Autolampen an jeder Zufahrt. Sie zeigen dieselbe Phase,
      nach der die Autos fahren; die Haltlinie liegt vor dem Gleisbereich. */
   function drawCarSignals() {
-    const k = Math.max(1, Math.min(2.2, 18 / (4.6 * S.zoom)));
+    const k = Math.max(1, Math.min(2.2, 18 * K / (4.6 * S.zoom)));
     for (const cr of crossings) {
       if (cr.sMax < S.s - 170 || cr.sMin > S.s + 200) continue;
       const green = carGreen(cr);
@@ -1686,7 +1689,7 @@
       /* Einfahrsignal an beiden Enden des eingleisigen Abschnitts.
          Mindestgroesse auf dem Schirm, damit die Balkenformen bei
          Standard-Zoom klar erkennbar sind; der Mastfuss bleibt am Gleis. */
-      const ek = Math.max(1, Math.min(4.4, 16 / (0.98 * 2 * S.zoom)));
+      const ek = Math.max(1, Math.min(4.4, 16 * K / (0.98 * 2 * S.zoom)));
       const ends = nz.kind === 'single'
         ? [[nz.s0 - 22, 1], [nz.s1 + 22, -1]]
         : [[nz.s0 - 20, 1]];
@@ -1760,11 +1763,17 @@
   /* ------------------------------------------------------------- Fahrzeuge */
   const SPR = {};
   function sprite(color) {
-    if (SPR[color]) return SPR[color];
+    /* Sprite in derselben Pixelauflösung wie die Welt: 2x bzw. 3x der
+       alten 34x10-Vorlage, alle Rechtecke bleiben ganze Pixel. */
+    const R = K >= 2.5 ? 3 : 2;
+    const key = color + '|' + R;
+    if (SPR[key]) return SPR[key];
     const mw = 34, mh = 10;
     const c = document.createElement('canvas');
-    c.width = mw; c.height = mh;
+    c.width = mw * R; c.height = mh * R;
     const g = c.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    g.scale(R, R);
     g.fillStyle = color; g.fillRect(0, 0, mw, mh);
     g.fillStyle = 'rgba(255,255,255,.22)'; g.fillRect(1, 1, mw - 2, 1);
     g.fillStyle = '#1e2b38';
@@ -1779,7 +1788,7 @@
     g.fillRect(0, 0, 1, mh); g.fillRect(mw - 1, 0, 1, mh);
     g.fillStyle = '#2a3a4a';
     g.fillRect(0, 3, 2, 4); g.fillRect(mw - 2, 3, 2, 4);
-    SPR[color] = c;
+    SPR[key] = c;
     return c;
   }
 
@@ -1846,15 +1855,15 @@
       ctx.fillRect(0, 0, W, H);
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      const g = ctx.createLinearGradient(0, fa.bot, 0, fa.bot - 80);
+      const g = ctx.createLinearGradient(0, fa.bot, 0, fa.bot - 80 * K);
       g.addColorStop(0, 'rgba(255,236,170,.30)');
       g.addColorStop(1, 'rgba(255,236,170,0)');
       ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.moveTo(W / 2 - 7, fa.bot);
-      ctx.lineTo(W / 2 + 7, fa.bot);
-      ctx.lineTo(W / 2 + 36, fa.bot - 84);
-      ctx.lineTo(W / 2 - 36, fa.bot - 84);
+      ctx.moveTo(W / 2 - 7 * K, fa.bot);
+      ctx.lineTo(W / 2 + 7 * K, fa.bot);
+      ctx.lineTo(W / 2 + 36 * K, fa.bot - 84 * K);
+      ctx.lineTo(W / 2 - 36 * K, fa.bot - 84 * K);
       ctx.closePath();
       ctx.fill();
       ctx.restore();
@@ -1867,24 +1876,27 @@
       ctx.fillStyle = 'rgba(64,86,106,.16)';
       ctx.fillRect(0, 0, W, H);
       ctx.fillStyle = 'rgba(198,226,248,.55)';
+      const pr = Math.max(1, Math.round(K));
       for (let i = 0; i < 44; i++) {
-        const x = (i * 37 + S.t * 90 * (i % 3 + 1)) % (W + 10) - 5;
-        const y = (i * 23 + S.t * 150 * (i % 2 + 1)) % (H + 10) - 5;
-        ctx.fillRect(x, y, 1, 4);
+        const x = Math.round((i * 37 * K + S.t * 90 * K * (i % 3 + 1)) % (W + 10 * K) - 5 * K);
+        const y = Math.round((i * 23 * K + S.t * 150 * K * (i % 2 + 1)) % (H + 10 * K) - 5 * K);
+        ctx.fillRect(x, y, pr, 4 * pr);
       }
     } else if (wx === 'snow') {
       ctx.fillStyle = 'rgba(255,255,255,.85)';
+      const pr = Math.max(1, Math.round(K));
       for (let i = 0; i < 40; i++) {
-        const x = (i * 19 + S.t * 12 * (i % 3 + 1)) % (W + 6) - 3;
-        const y = (i * 13 + S.t * 22) % (H + 6) - 3;
-        ctx.fillRect(x, y, 1, 1);
+        const x = Math.round((i * 19 * K + S.t * 12 * K * (i % 3 + 1)) % (W + 6 * K) - 3 * K);
+        const y = Math.round((i * 13 * K + S.t * 22 * K) % (H + 6 * K) - 3 * K);
+        ctx.fillRect(x, y, pr, pr);
       }
     } else if (wx === 'leaf') {
+      const pr = Math.max(1, Math.round(K));
       for (let i = 0; i < 16; i++) {
-        const x = (i * 31 + S.t * 26 * (i % 2 + 1)) % (W + 8) - 4;
-        const y = (i * 17 + S.t * 34) % (H + 8) - 4;
+        const x = Math.round((i * 31 * K + S.t * 26 * K * (i % 2 + 1)) % (W + 8 * K) - 4 * K);
+        const y = Math.round((i * 17 * K + S.t * 34 * K) % (H + 8 * K) - 4 * K);
         ctx.fillStyle = i % 2 ? '#c98a2e' : '#a85f22';
-        ctx.fillRect(x, y, 1.5, 1);
+        ctx.fillRect(x, y, pr + (pr > 1 ? 1 : 1.5), pr);
       }
     }
   }
@@ -1950,7 +1962,7 @@
     const a = S.camAng + Math.PI / 2;
     const ca = Math.cos(a), sa = Math.sin(a);
     const cx = W / 2, cy = fa.cy;
-    const hw = W / 2 - 6, hh = Math.max(8, fa.h / 2 - 8);
+    const hw = W / 2 - 6 * K, hh = Math.max(8 * K, fa.h / 2 - 8 * K);
     let best = null;
     for (const lm of landmarksNear) {
       const ds = lm.s - S.s, range = lm.ref.far ? 470 : 320;
@@ -1965,8 +1977,8 @@
     const { lm, sx, sy } = best;
     const t = Math.min(Math.abs(sx) > 0.01 ? hw / Math.abs(sx) : 99,
                        Math.abs(sy) > 0.01 ? hh / Math.abs(sy) : 99);
-    const px = Math.max(8, Math.min(W - 8, cx + sx * t));
-    const py = Math.max(fa.top + 7, Math.min(fa.bot - 7, cy + sy * t));
+    const px = Math.max(8 * K, Math.min(W - 8 * K, cx + sx * t));
+    const py = Math.max(fa.top + 7 * K, Math.min(fa.bot - 7 * K, cy + sy * t));
     const side = px < cx - hw * 0.45 ? 'l' : px > cx + hw * 0.45 ? 'r' : 'c';
     const label = (lm.ref.short || lm.ref.name) + ' · ' +
       Math.max(10, Math.round(lm.d / 10) * 10) + ' m';
@@ -2116,7 +2128,7 @@
       const a = offsetPoint(st.s - 9, TRACK_OFF + 5.3);
       if (inView(a.x, a.y, 6)) glowAt(a.x, a.y, 3.4, '#cfe6ff', 0.26);
     }
-    const kS = Math.max(1, Math.min(2.4, 22 / (4.6 * Z)));
+    const kS = Math.max(1, Math.min(2.4, 22 * K / (4.6 * Z)));
     for (const g of signals) {
       if (g.s < S.s - 170 || g.s > S.s + 280) continue;
       const p = offsetPoint(g.s, TRACK_OFF + 2.55 + 2.3 * kS);
@@ -2218,15 +2230,16 @@
 
   function drawMinimap(fa) {
     if (!bounds || !mapPts.length) return;
-    const w = 42, h = 14, x = 4, y = fa.top + 2;
+    const p = K;
+    const w = 42 * p, h = 14 * p, x = 4 * p, y = fa.top + 2 * p;
     ctx.fillStyle = 'rgba(8,13,18,.72)';
     ctx.fillRect(x, y, w, h);
     ctx.strokeStyle = '#33414c';
-    ctx.lineWidth = 0.5;
+    ctx.lineWidth = 0.5 * p;
     ctx.strokeRect(x, y, w, h);
     const bw = Math.max(1, bounds.x1 - bounds.x0), bh = Math.max(1, bounds.y1 - bounds.y0);
-    const k = Math.min((w - 4) / bw, (h - 4) / bh);
-    const ox = x + 2 + ((w - 4) - bw * k) / 2, oy = y + 2 + ((h - 4) - bh * k) / 2;
+    const k = Math.min((w - 4 * p) / bw, (h - 4 * p) / bh);
+    const ox = x + 2 * p + ((w - 4 * p) - bw * k) / 2, oy = y + 2 * p + ((h - 4 * p) - bh * k) / 2;
     ctx.beginPath();
     for (let i = 0; i < mapPts.length; i += 2) {
       const px = ox + (mapPts[i] - bounds.x0) * k;
@@ -2234,18 +2247,18 @@
       if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
     }
     ctx.strokeStyle = lineCol;
-    ctx.lineWidth = 0.9;
+    ctx.lineWidth = 0.9 * p;
     ctx.stroke();
     for (const lm of landmarksNear) {
       const q = sample(Math.max(0, Math.min(total, lm.s)));
       const px = ox + (q.x - bounds.x0) * k, py = oy + (q.y - bounds.y0) * k;
       const on = S.spotted && S.spotted.has(lm.ref.id);
       ctx.fillStyle = on ? '#ffd24a' : 'rgba(255,210,74,.42)';
-      ctx.fillRect(px - 0.9, py - 0.9, 1.8, 1.8);
+      ctx.fillRect(px - 0.9 * p, py - 0.9 * p, 1.8 * p, 1.8 * p);
     }
     const pp = sample(S.s);
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(ox + (pp.x - bounds.x0) * k - 1, oy + (pp.y - bounds.y0) * k - 1, 2, 2);
+    ctx.fillRect(ox + (pp.x - bounds.x0) * k - p, oy + (pp.y - bounds.y0) * k - p, 2 * p, 2 * p);
   }
 
   /* ---------------------------------------------------------------- HUD */
@@ -4088,8 +4101,8 @@
     else if (k === '0') toggleCar(3);
     else if (k >= '1' && k <= '5') setVehicle(+k - 1);
     else if (k === 'r' || k === 'R') restartShift();
-    else if (k === '+' || k === '=') S.zoom = Math.min(9, S.zoom * 1.12);
-    else if (k === '-' || k === '_') S.zoom = Math.max(1.2, S.zoom / 1.12);
+    else if (k === '+' || k === '=') S.zoom = Math.min(9 * K, S.zoom * 1.12);
+    else if (k === '-' || k === '_') S.zoom = Math.max(1.2 * K, S.zoom / 1.12);
     else if (k === 'Escape') {
       if (!$('storyIntro').classList.contains('hidden')) $('btnIntroBack').click();
       else if (!$('storyMenu').classList.contains('hidden')) $('storyMenu').classList.add('hidden');
@@ -4391,15 +4404,21 @@
 
     cv.addEventListener('wheel', (e) => {
       e.preventDefault();
-      S.zoom = Math.max(1.2, Math.min(9, S.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1)));
+      S.zoom = Math.max(1.2 * K, Math.min(9 * K, S.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1)));
     }, { passive: false });
   }
 
   /* ------------------------------------------------------------- Start */
   function resize() {
+    const st = $('stage').getBoundingClientRect();
+    /* Ein Pixel soll etwa 4 CSS-Pixel groß sein: 2x bis 3x der alten
+       192x108-Leinwand, damit die Pixel sichtbar bleiben. In Viertel-
+       schritten, weil 192 und 108 durch 4 teilbar sind. */
+    const want = (st.height || 540) / 108 / 4;
+    K = Math.max(2, Math.min(3, Math.round(want * 4) / 4));
+    W = Math.round(192 * K); H = Math.round(108 * K);
     cv.width = W; cv.height = H;
     applyZoom();
-    const st = $('stage').getBoundingClientRect();
     $('stage').classList.toggle('short', st.height < 330);
   }
 

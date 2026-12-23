@@ -29,7 +29,8 @@ Audio-Dateien mitgeliefert.
 
 ## Grafik
 
-Die Pixelgrafik wird vollständig im Spiel auf einer 192×108-Leinwand gezeichnet;
+Die Pixelgrafik wird vollständig im Spiel gezeichnet: Grundmaßstab 192×108, je nach
+Bildschirmgröße 2× bis 3× aufgelöst (384×216 bis 576×324) und ohne Weichzeichnung hochskaliert;
 die Karten entstehen aus den OSM-Daten in `tools/geo/`. Es werden keine externen
 Bilder oder Schriften nachgeladen.
 

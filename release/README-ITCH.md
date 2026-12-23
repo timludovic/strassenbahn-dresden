@@ -92,7 +92,7 @@ Weichen, Rangieren, Wetter, Fahrgäste – Pixelart im Querformat mit Karriere u
 > Fünf Fahrzeugtypen (NGT6DD 28 m, NGT D8DD 33 m, NGT DXDD 38 m, NGT D12DD 45 m und der
 > freischaltbare Tatra T4D) mit eigener Physik. Karriere mit Punkten, Leveln und Bestwerten je Linie,
 > Minimap, Foto-Modus und vier Kameras inklusive Vogelperspektive dicht über dem Dach. Strecke und
-> Stadt aus OpenStreetMap-Daten, Pixelart auf 192×108.
+> Stadt aus OpenStreetMap-Daten, Pixelart im 192×108-Grundmaßstab (2–3× aufgelöst, ca. 4 CSS-Pixel pro Pixel).
 
 **Controls (itch-Feld):** großer Fahrschalter links antippen/ziehen (hoch = Strom, runter = Bremse) ·
 TÜREN-Knopf rechts · WEICHE ◀ ▶ und SIFA/SAND unten · W1–W4 für einzelne Wagen ·

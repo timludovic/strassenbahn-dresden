@@ -52,10 +52,11 @@ laufende Schicht neu, **Esc** schließt Kapitelauswahl oder Briefing.
 
 ## Spiel (game.html)
 
-Querformat (16:9-Bühne, letterboxed) im Pixelstil: gezeichnet wird auf einer festen
-192×108-Leinwand, die per CSS `image-rendering: pixelated` scharf hochskaliert wird; das HUD hat
-harte Kanten und Pixelfont-Optik. Welt und HUD sind grob gepixelt – Umrisse, Klötzchenbäume und
-das dunkle Gleisbett mit zwei hellen Schienen.
+Querformat (16:9-Bühne, letterboxed) im Pixelstil: gezeichnet wird auf einer Leinwand mit
+192×108 als Grundmaßstab, die je nach Bildschirmgröße 2× bis 3× aufgelöst wird (384×216 bis
+576×324); per CSS `image-rendering: pixelated` wird scharf hochskaliert, sodass ein Pixel etwa
+4 CSS-Pixel groß bleibt. Das HUD hat harte Kanten und Pixelfont-Optik. Welt und HUD bleiben grob
+gepixelt – feinere Umrisse, Klötzchenbäume und das dunkle Gleisbett mit zwei hellen Schienen.
 
 Farben: leuchtende Wiese (`#a2dd6c`) als Grund, sattgrüne Parks, warme Sandsteinbauten in sechs Tönen,
 helle Straßen mit cremefarbenen Bürgersteigen, kräftig blaues Wasser, weiße Schienen.
@@ -281,7 +282,7 @@ Steuerung: `W`/`↑` Gas, `S`/`↓` Bremse, `D` Türen, `Leertaste` Notbremse, `
 ## Funktionen
 
 - **Schnelles Spieltempo**: standardmäßig 3× Zeitraffer, per Klick auf 1×/2× drosselbar; Türen, Fahrgastwechsel und Signale sind zusätzlich gestrafft.
-- **Luftbild-Optik**: Dächer mit Schlagschatten, Wiesen und Bäume, Asphalt mit Gehwegen, parkende Autos, Elbe – gerendert in halber Auflösung und ohne Weichzeichnung hochskaliert, also bewusst grob gepixelt.
+- **Luftbild-Optik**: Dächer mit Schlagschatten, Wiesen und Bäume, Asphalt mit Gehwegen, parkende Autos, Elbe – in niedriger Auflösung (ca. 4 CSS-Pixel pro Bildpixel) gerendert und ohne Weichzeichnung hochskaliert, also bewusst grob gepixelt.
 - **Fahrschalter-Hebel** mit Neutralstellung: oben Gas, unten Bremse, stufenlos; Türen und Rampe sind verriegelt.
 - **12 echte DVB-Linien** (1, 2, 3, 4, 6–13) mit Endstellen und Haltestellenfolgen (Stand 2026), beide Richtungen – der komplette Streckenverlauf der gewählten Linie liegt beim Start schon berechnet vor und ist von Anfang an auf der Karte eingezeichnet.
 - **Straßenbahn-Signale (Fs)** wie in Dresden: weißer Balken im schwarzen Gehäuse – Hp0 waagerecht, Hp1 senkrecht, Hp2 schräg (die Schräge zeigt den Weichenast); dazu Signalhalt, Hp0-Überfahren kostet Punkte.
