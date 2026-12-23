@@ -7,6 +7,7 @@
   const cv = document.getElementById('view');
   const ctx = cv.getContext('2d');
   const $ = id => document.getElementById(id);
+  const BUILD = (document.querySelector('meta[name="build"]') || {}).content || 'v0';
 
   const LAT0 = 51.0520, LON0 = 13.7370;
   const K0 = Math.cos(LAT0 * Math.PI / 180), M_LAT = 111320;
@@ -15,8 +16,16 @@
   const STOP_WIN = 13;
   const DOOR_RATE = 2.4;
   const SIFA_MAX = 40;
-  /* Ampelphasen an Bahn/Kfz- und Bahn/Fussgaenger-Kreuzungen */
-  const X_CYC = 32, X_T_GREEN = 15, X_T_CLEAR = 3, X_T_CROSS = 14;
+  /* Kreuzungssteuerung: Vorrang der Bahn, Raeumzeit und Autogeometrie.
+     reserveT/reservePad bestimmen, wie frueh Autos vor einer herannahenden
+     Bahn Rot bekommen; tClear kommt je Kreuzung aus der Geometrie dazu. */
+  const XC = {
+    carReq: 70, clear: 3, reserveT: 9, reservePad: 12, reserveMargin: 0.8,
+    stopPad: 1.8, exitPad: 1.2, laneOff: 1.0,
+    railHalf: TRACK_OFF + TRAM_W / 2 + 0.35,
+    carMaxLen: 6.2, carMaxWid: 2.2,
+    brakeComf: 2.6, brakeHard: 8.0, accel: 2.0, accelRun: 3.2,
+  };
 
   const WX = {
     sun: { grip: 1.00, label: 'SONNE' },
@@ -56,7 +65,7 @@
   }
 
   /* --------------------------------------------------- Einstellungen */
-  const DEF_SET = { weather: 'sun', night: false, double: false, cam: 0, voice: false, sifa: true };
+  const DEF_SET = { weather: 'sun', night: false, double: false, cam: 0, voice: false, sfx: true, sifa: true };
   let SET = { ...DEF_SET };
   try { Object.assign(SET, JSON.parse(localStorage.getItem('tramdd.set') || '{}')); } catch (e) {}
   function saveSet() {
@@ -88,7 +97,7 @@
     crossT: 8, prio: 0, siteWarn: 0, doorChime: 0,
     mot: 40, motMax: 40, motCut: false, motWarnT: 0, motTrips: 0, carHitT: 0,
     car: [], carT: [], carPen: [], walkers: [], tut: null,
-    story: null, planBase: null,
+    story: null, planBase: null, spotted: new Set(), lmQueue: [], lmCur: null, lmT: 0, lmGap: 0,
   };
   const keys = new Set();
   const LEV = { val: 0, thr: 0, brk: 0 };
@@ -99,6 +108,7 @@
   let stops = [], signals = [], switches = [], narrows = [], sites = [], oncoming = [], ai = [], incidents = [];
   let crossers = [], streetCars = [], roadPaths = [], crossings = [];
   let bedSegs = [], railSegs = [], mapPts = [], bounds = null;
+  let landmarks = [], landmarksNear = [], streetLamps = [];
 
   /* ---------------------------------------------------------------- Zufall */
   function hashStr(s) {
@@ -125,6 +135,7 @@
     stops = []; signals = []; switches = []; narrows = []; sites = [];
     oncoming = []; ai = []; incidents = []; crossers = []; bedSegs = []; railSegs = [];
     streetCars = []; roadPaths = []; crossings = []; S.walkers = [];
+    landmarksNear = []; streetLamps = [];
     mapPts = []; bounds = null; S.lat = 0; S.shunt = null;
   }
 
@@ -194,6 +205,55 @@
     }
     return best;
   }
+  /* Wie trackNear, aber nur fuer Punkte, die wirklich am Gleis liegen.
+     Sonst liefert trackNear an einem Fensterrand einen weit entfernten
+     Punkt mit zufaellig kleinem off (z. B. Parallelstrasse 60 m neben
+     dem Gleis) und Autos wuerden Geisterunfaelle ausloesen. */
+  function trackNearRail(x, y, sCenter, range) {
+    const tp = trackNear(x, y, sCenter, range);
+    if (!tp) return null;
+    if (tp.d > 9 || tp.d - Math.abs(tp.off) > 0.75) return null;
+    return tp;
+  }
+  /* Querlage der Fahrbahn des Zuges an Gleisstelle s: auf zweigleisigen
+     Abschnitten das rechte Gleis, auf eingleisigen die Gleismitte (plus
+     Rangierversatz). Autos, Querverkehr und Hinweise muessen dieselbe
+     Spur benutzen wie die gezeichnete Bahn. */
+  function tramOff(s) {
+    return TRACK_OFF * narrowFactor(s) + S.lat;
+  }
+
+  function pointInPoly(x, y, p) {
+    let c = false;
+    const n = p.length / 2;
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const xi = p[2 * i], yi = p[2 * i + 1], xj = p[2 * j], yj = p[2 * j + 1];
+      if (((yi > y) !== (yj > y)) && x < (xj - xi) * (y - yi) / ((yj - yi) || 1e-9) + xi) c = !c;
+    }
+    return c;
+  }
+  /* Beleuchtete Fenster fuer die Nacht: ein bis zwei Punkte je Gebaeude,
+     deterministisch aus der Polygonlage, nur innerhalb des Grundrisses. */
+  function addWindows(it) {
+    const p = it.p;
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    for (let k = 0; k < p.length; k += 2) {
+      if (p[k] < x0) x0 = p[k]; if (p[k] > x1) x1 = p[k];
+      if (p[k + 1] < y0) y0 = p[k + 1]; if (p[k + 1] > y1) y1 = p[k + 1];
+    }
+    const w = x1 - x0, h = y1 - y0;
+    if (w < 4.5 || h < 4.5) return;
+    let seed = (Math.abs(Math.round(x0 * 3.1 + y0 * 7.7)) * 2654435761) >>> 0;
+    const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+    const out = [];
+    const want = rnd() < 0.7 ? 1 + (rnd() < 0.45 ? 1 : 0) : 0;
+    for (let n = 0; n < 12 && out.length < want; n++) {
+      const x = x0 + w * (0.14 + 0.72 * rnd()), y = y0 + h * (0.14 + 0.72 * rnd());
+      if (out.some(q => Math.hypot(q[0] - x, q[1] - y) < 2.6)) continue;
+      if (pointInPoly(x, y, p)) out.push([Math.round(x * 10) / 10, Math.round(y * 10) / 10, rnd() < 0.38 ? 1 : 0]);
+    }
+    if (out.length) it.win = out;
+  }
 
   function indexItems() {
     const add = (it) => {
@@ -218,7 +278,9 @@
     const BCOLS = ['#f8d7a0', '#f0b98c', '#ffe2b0', '#e8a97f', '#f7cfa2', '#dfae82'];
     for (const p of map.layers.buildings) {
       const h = Math.abs(Math.round(p[0] * 7 + p[1] * 13)) % BCOLS.length;
-      add({ k: 'b', p, col: BCOLS[h] });
+      const it = { k: 'b', p, col: BCOLS[h] };
+      addWindows(it);
+      add(it);
     }
     for (const r of map.layers.roads) add({ k: 'r', p: r.p, c: r.w, t: r.c });
     for (const p of map.layers.trees) add({ k: 't', p });
@@ -238,6 +300,12 @@
     for (const st of stops) st.wait = st.wait0;
     stops.forEach((st, i) => {
       st.plan = Math.max(0, (st.s - startS) / 8.2 + i * 14);
+      /* Deko am Bahnsteig: Fahrgastaufkommen, Poster, Radbuegel */
+      const h2 = mulberry32(hashStr(S.lineId + '|' + st.name + '|' + st.s));
+      st.extra = 1 + Math.floor(h2() * 3);
+      st.walkSeed = h2() * 6.283;
+      st.poster = Math.floor(h2() * 4);
+      st.bike = h2() < 0.65;
     });
 
     /* Echte eingleisige Abschnitte aus den OSM-Gleisen (line.single) */
@@ -268,7 +336,7 @@
         const set = rng() < 0.5 ? 'L' : 'R';
         switches.push({ s: swS, req, set, set0: set, scored: false, penalized: false });
       }
-      swS += 1150 + rng() * 950;
+      swS += 880 + rng() * 680;
     }
     if (!switches.length) switches.push({ s: Math.min(900, total * 0.4), req: 'L', set: 'R', set0: 'R', scored: false });
 
@@ -288,7 +356,7 @@
       sites.push({ kind: 'bau', s0: st.s - 60, s1: st.s + 60, limit: 20, skip: st.name });
     }
 
-    const onCount = Math.max(6, Math.min(16, Math.round(total / 1400)));
+    const onCount = Math.max(6, Math.min(18, Math.round(total / 1300)));
     for (let i = 0; i < onCount; i++) {
       const v = VEHICLES[Math.floor(rng() * 4)];
       const lid = pick(ids, rng());
@@ -375,7 +443,9 @@
       const info = roadInfo(it.p);
       if (info.len > 26) roadPaths.push({ pts: info.pts, len: info.len, c: it.c || 0, t: it.t || '' });
     }
-    for (let i = 0; i < 22; i++) spawnStreetCar();
+    /* Strassen, die den Gleisbereich beruehren koennten, werden erst nach
+       dem Kreuzungsbau geprueft und notfalls gesperrt (siehe buildCrossings).
+       Autos werden erst danach gesetzt (siehe seedStreetCars). */
   }
   function streetPoint(path, d) {
     d = Math.max(0, Math.min(path.len - 0.01, d));
@@ -390,16 +460,87 @@
   }
   function spawnStreetCar() {
     if (!roadPaths.length) return;
-    const path = roadPaths[Math.floor(Math.random() * roadPaths.length)];
-    const v0 = 4 + Math.random() * 5.5;
+    let spot = freeRoadSpot(60, 320);
+    if (!spot) {
+      for (let n = 0; n < 10; n++) {
+        const path = roadPaths[Math.floor(Math.random() * roadPaths.length)];
+        const d = 6 + Math.random() * Math.max(1, path.len - 12);
+        if (!carNear(path, d, 9) && !crossingAt(path, d)) { spot = { path, d }; break; }
+      }
+    }
+    if (!spot) return;
+    const path = spot.path;
+    const d = spot.d;
+    const slow = SET.weather === 'snow' ? 0.72 : SET.weather === 'rain' ? 0.86 : 1;
+    const vmax = (4.6 + Math.random() * 4.4) * slow * (SET.night ? 0.9 : 1);
     streetCars.push({
-      path, d: Math.random() * path.len, dir: Math.random() < 0.5 ? 1 : -1,
-      v: v0, vmax: v0, len: 3.8 + Math.random() * 2.2, wid: 1.8 + Math.random() * 0.4,
+      path, d, dir: Math.random() < 0.5 ? 1 : -1,
+      v: vmax * (0.45 + Math.random() * 0.55), vmax,
+      len: 3.8 + Math.random() * 2.2, wid: 1.8 + Math.random() * 0.4,
       color: ['#c8453a', '#3f6fb0', '#d8d8d8', '#4a8a4f', '#c9a227', '#7a5b8f'][Math.floor(Math.random() * 6)],
-      hitCd: 0, warned: false,
+      hitCd: 0, warned: false, evade: 0, blockT: 0, gap: Infinity, lead: null,
     });
   }
   /* Querstraßen: Querverkehr quert nur dort, wo wirklich eine Straße über das Gleis führt */
+  /* Naechster Punkt zweier Strecken (Schnitt oder naechste Annaeherung). */
+  function segmentApproach(ax, ay, bx, by, cx, cy, dx, dy) {
+    const rx = bx - ax, ry = by - ay, sx = dx - cx, sy = dy - cy;
+    const den = rx * sy - ry * sx;
+    if (Math.abs(den) > 1e-9) {
+      const qx = cx - ax, qy = cy - ay;
+      const t = (qx * sy - qy * sx) / den;
+      const u = (qx * ry - qy * rx) / den;
+      if (t >= 0 && t <= 1 && u >= 0 && u <= 1) return { d: 0, t, u, hit: true };
+    }
+    const proj = (px, py, x0, y0, x1, y1) => {
+      const vx = x1 - x0, vy = y1 - y0;
+      const q = Math.max(0, Math.min(1, ((px - x0) * vx + (py - y0) * vy) / (vx * vx + vy * vy || 1)));
+      return { q, d: Math.hypot(x0 + vx * q - px, y0 + vy * q - py) };
+    };
+    let best = { d: Infinity, t: 0, u: 0 };
+    for (const [u, px, py] of [[0, cx, cy], [1, dx, dy]]) {
+      const p = proj(px, py, ax, ay, bx, by);
+      if (p.d < best.d) best = { d: p.d, t: p.q, u };
+    }
+    for (const [t, px, py] of [[0, ax, ay], [1, bx, by]]) {
+      const p = proj(px, py, cx, cy, dx, dy);
+      if (p.d < best.d) best = { d: p.d, t, u: p.q };
+    }
+    return { ...best, hit: false };
+  }
+  /* Naechster Gleispunkt zu einem beliebigen Punkt (fuer die Pruefung, ob
+     eine Strasse dem Gleis zu nahe kommt). Liefert Versatz und Gleiswinkel. */
+  function nearestTrackPoint(x, y, R) {
+    let best = null;
+    for (const sg of segs) {
+      if (x < Math.min(sg.x0, sg.x1) - R || x > Math.max(sg.x0, sg.x1) + R ||
+          y < Math.min(sg.y0, sg.y1) - R || y > Math.max(sg.y0, sg.y1) + R) continue;
+      const dx = sg.x1 - sg.x0, dy = sg.y1 - sg.y0;
+      const t = Math.max(0, Math.min(1, ((x - sg.x0) * dx + (y - sg.y0) * dy) / (dx * dx + dy * dy || 1)));
+      const px = sg.x0 + dx * t, py = sg.y0 + dy * t;
+      const dist = Math.hypot(x - px, y - py);
+      if (dist > R || (best && dist >= best.dist)) continue;
+      const off = (x - px) * -Math.sin(sg.ang) + (y - py) * Math.cos(sg.ang);
+      best = { dist, off, ang: sg.ang };
+    }
+    return best;
+  }
+  /* Ragt die Karosserie des groessten Autos (6,2 x 2,2 m) in den
+     Gleisbereich, wenn es auf Spur dir bei Strassenkoordinate d steht?
+     Eine Geometrie fuer Sicherung, Haltelinien und Abstandslogik. */
+  function carConflictAt(path, d, dir) {
+    const p = streetPoint(path, d);
+    const lane = dir * XC.laneOff;
+    const x = p.x - Math.sin(p.ang) * lane;
+    const y = p.y + Math.cos(p.ang) * lane;
+    const R = XC.railHalf + (XC.carMaxLen + XC.carMaxWid) / 2 + 0.2;
+    const tp = nearestTrackPoint(x, y, R);
+    if (!tp) return false;
+    const rel = p.ang - tp.ang;
+    const halfLat = (XC.carMaxLen / 2) * Math.abs(Math.sin(rel)) +
+                    (XC.carMaxWid / 2) * Math.abs(Math.cos(rel));
+    return Math.abs(tp.off) - halfLat < XC.railHalf + 0.05;
+  }
   function buildCrossings() {
     crossings = [];
     const MAJOR_ROADS = new Set(['trunk', 'primary', 'secondary', 'tertiary']);
@@ -413,85 +554,287 @@
         g.get(key).push(i);
       }
     });
-    const hits = [];
+    /* Streckenweise Naeherung statt 6-m-Abtastung: echte Schnitte und
+       Kreuzungen mit einem kleinen OSM-Versatz werden gefunden, reine
+       Strassenenden am Gleis aber aussortiert. Auch flache echte Schnitte
+       zaehlen, damit keine Strasse ungesichert ueber das Gleis fuehrt.
+       Die Zellenabfrage haelt den Aufwand klein. */
+    const hits = [], badRoads = new Set();
     for (const path of roadPaths) {
       for (const rp of path.pts) {
         if (rp.l < 3) continue;
-        const steps = Math.max(1, Math.round(rp.l / 6));
         const roadAng = Math.atan2(rp.y1 - rp.y0, rp.x1 - rp.x0);
-        for (let k = 0; k <= steps; k++) {
-          const f = k / steps;
-          const px = rp.x0 + (rp.x1 - rp.x0) * f, py = rp.y0 + (rp.y1 - rp.y0) * f;
-          const cx = Math.floor(px / cell), cy = Math.floor(py / cell);
-          let best = 1e9, bs = 0, bang = 0;
-          for (let gx = cx - 1; gx <= cx + 1; gx++) for (let gy = cy - 1; gy <= cy + 1; gy++) {
-            for (const i of g.get(gx + ',' + gy) || []) {
-              const sg = segs[i];
-              const dx = sg.x1 - sg.x0, dy = sg.y1 - sg.y0;
-              const L2 = dx * dx + dy * dy || 1;
-              const t = Math.max(0, Math.min(1, ((px - sg.x0) * dx + (py - sg.y0) * dy) / L2));
-              const d = Math.hypot(sg.x0 + dx * t - px, sg.y0 + dy * t - py);
-              if (d < best) { best = d; bs = sg.s0 + sg.len * t; bang = sg.ang; }
-            }
+        const cx0 = Math.floor(Math.min(rp.x0, rp.x1) / cell);
+        const cx1 = Math.floor(Math.max(rp.x0, rp.x1) / cell);
+        const cy0 = Math.floor(Math.min(rp.y0, rp.y1) / cell);
+        const cy1 = Math.floor(Math.max(rp.y0, rp.y1) / cell);
+        const seen = new Set();
+        for (let cx = cx0; cx <= cx1; cx++) for (let cy = cy0; cy <= cy1; cy++) {
+          for (const i of g.get(cx + ',' + cy) || []) {
+            if (seen.has(i)) continue;
+            seen.add(i);
+            const sg = segs[i];
+            let da = Math.abs(sg.ang - roadAng) % Math.PI;
+            if (da > Math.PI / 2) da = Math.PI - da;
+            const h = segmentApproach(rp.x0, rp.y0, rp.x1, rp.y1,
+              sg.x0, sg.y0, sg.x1, sg.y1);
+            if (h.d > 1.5) continue;
+            if (da < 0.35 && !h.hit) continue;   /* parallel, keine Kreuzung */
+            const hd = rp.s0 + rp.l * h.t;
+            if (hd < 4 || hd > path.len - 4) continue;   /* kein Strassenende */
+            const hs = sg.s0 + sg.len * h.u;
+            if (hs < 60 || hs > total - 60) continue;
+            const rel = roadAng - sg.ang;
+            const sn = Math.sin(rel), cs = Math.cos(rel);
+            /* Extrem flache Treffer liegen laengs im Gleis: solche Strassen
+               bekommen keinen Autoverkehr (unten aus roadPaths entfernt). */
+            if (Math.abs(sn) < 0.18) { badRoads.add(path); continue; }
+            hits.push({
+              s: hs, major: (path.c || 0) >= 4.4 || MAJOR_ROADS.has(path.t),
+              road: path, dRoad: hd, sn, cs,
+            });
           }
-          if (best > 8) continue;
-          let da = Math.abs(bang - roadAng) % Math.PI;
-          if (da > Math.PI / 2) da = Math.PI - da;
-          if (da < 0.35) continue;   /* Straße läuft parallel zum Gleis, keine Kreuzung */
-          hits.push({
-            s: bs, major: (path.c || 0) >= 4.4 || MAJOR_ROADS.has(path.t),
-            road: path, dRoad: rp.s0 + rp.l * f,
-          });
         }
       }
     }
     hits.sort((a, b) => a.s - b.s);
     for (const h of hits) {
-      if (h.s < 60 || h.s > total - 60) continue;
+      if (badRoads.has(h.road)) continue;
       const last = crossings[crossings.length - 1];
-      if (last && h.s - last.s <= 28) { last.major = last.major || h.major; continue; }
-      crossings.push({ s: h.s, major: h.major, road: h.road, dRoad: h.dRoad });
+      const arm = { road: h.road, dRoad: h.dRoad, sn: h.sn, cs: h.cs };
+      if (last && h.s - last.s <= 28) {
+        last.major = last.major || h.major;
+        last.sMax = Math.max(last.sMax, h.s);
+        /* Mehrarmige Kreuzung: alle Strassen gehoeren zur selben Ampel. */
+        if (!last.roads.some(a => a.road === h.road)) last.roads.push(arm);
+        continue;
+      }
+      crossings.push({ s: h.s, sMin: h.s, sMax: h.s, major: h.major, road: h.road, dRoad: h.dRoad,
+                       roads: [arm] });
     }
-    /* Feste, je Kreuzung versetzte Phase: Bahn und Querverkehr wechseln sich ab */
-    crossings.forEach((c, i) => {
-      c.skew = (c.s * 0.37 + i * 5.3) % X_CYC;
+    /* Zufahrtgeometrie numerisch entlang der echten Strassenkurve: fuer
+       jede Richtung die Stellen, an denen die groesste Autokarosserie in
+       den Gleisbereich eintritt und ihn verlaesst. Das erfasst auch Boegen
+       und schraege Zufahrten, die eine einzelne Winkelformel verfehlt. */
+    for (const c of crossings) {
+      for (const arm of c.roads) {
+        arm.geo = {};
+        const end = arm.road.len;
+        for (const dir of [-1, 1]) {
+          let lo = Infinity, hi = -Infinity, found = false;
+          for (let miss = 0, d = Math.max(0, Math.min(end, arm.dRoad)); ; d = Math.min(end, d + 0.5)) {
+            if (carConflictAt(arm.road, d, dir)) { found = true; hi = Math.max(hi, d); lo = Math.min(lo, d); miss = 0; } else miss++;
+            if (d >= end || miss >= 4 || d - arm.dRoad > 55) break;
+          }
+          for (let miss = 0, d = Math.max(0, Math.min(end, arm.dRoad)); ; d = Math.max(0, d - 0.5)) {
+            if (carConflictAt(arm.road, d, dir)) { found = true; hi = Math.max(hi, d); lo = Math.min(lo, d); miss = 0; } else miss++;
+            if (d <= 0 || miss >= 4 || arm.dRoad - d > 55) break;
+          }
+          if (found) {
+            /* eine halbe Abtaststufe Zugabe, damit die Abtastung der
+               Sicherung keine Luecke am Rand der Zufahrt sieht */
+            lo = Math.max(0, lo - 0.5); hi = Math.min(end, hi + 0.5);
+            const half = Math.max(0.1, (hi - lo) / 2), mid = (hi + lo) / 2;
+            arm.geo[dir] = { half, dIn: mid - dir * half, dOut: mid + dir * half };
+          }
+        }
+      }
+    }
+    /* Sicherheitsnetz: Jede Stelle, an der ein Auto mit Spurversatz und
+       Karosserie in den Gleisbereich ragen koennte, muss von der Zufahrt
+       einer Kreuzung erfasst sein. Sonst bekommt die Strasse keinen
+       Autoverkehr - so faehrt kein Auto ungesichert aufs Gleis. */
+    const cov = new Map();
+    for (const c of crossings) {
+      for (const arm of c.roads) {
+        let arr = cov.get(arm.road);
+        if (!arr) cov.set(arm.road, arr = []);
+        for (const dir of [-1, 1]) arr.push({ dir, e: armEntry(arm, dir, XC.carMaxLen, XC.carMaxWid) });
+      }
+    }
+    for (const path of roadPaths) {
+      if (badRoads.has(path)) continue;
+      const arms = cov.get(path) || [];
+      let bad = false;
+      const check = (d) => {
+        for (const dir of [-1, 1]) {
+          if (!carConflictAt(path, d, dir)) continue;
+          let covered = false;
+          for (const a of arms) {
+            if (a.dir !== dir) continue;
+            if (d >= Math.min(a.e.dIn, a.e.dOut) && d <= Math.max(a.e.dIn, a.e.dOut)) { covered = true; break; }
+          }
+          if (!covered) { bad = true; return; }
+        }
+      };
+      for (let d = 0; !bad; d += 1.5) {
+        const dd = Math.min(d, path.len);
+        check(dd);
+        if (dd >= path.len) break;
+      }
+      if (bad) badRoads.add(path);
+    }
+    if (badRoads.size) {
+      roadPaths = roadPaths.filter(p => !badRoads.has(p));
+      crossings = crossings.filter(c => {
+        c.roads = c.roads.filter(a => !badRoads.has(a.road));
+        return c.roads.length > 0;
+      });
+    }
+    /* Jede Kreuzung bekommt ihre eigene Steuerung. Alle starten mit
+       Bahn-Gruen; Autos fordern ihr Gruen selbst an. */
+    crossings.forEach((c) => {
+      c.state = 'tram';
+      c.t = 0;
+      c.carReq = 0;
+      c.tramReq = false;
       c.sig = false;
+      c.occupied = false;
+      let maxHalf = 0;
+      for (const arm of c.roads) {
+        maxHalf = Math.max(maxHalf, armEntry(arm, 1, 6.2, 2.2).half);
+      }
+      c.maxHalf = maxHalf;
+      c.tClear = XC.clear + Math.sqrt(4 * maxHalf / XC.accelRun) + XC.reserveMargin;
     });
   }
 
-  /* Echte Rotphase: an jeder Kreuzung hat entweder die Bahn oder der
-     Querverkehr (Auto/Fussgaenger) Gruen, nie beide. Zwei Detektoren
-     uebersteuern die feste Phase: steht der Zug im Kreuzungsbereich, wartet
-     die Raeumzeit des Querverkehrs; steht noch Querverkehr auf den Gleisen,
-     bleibt dessen Gruen, bis die Gleise frei sind. */
+  /* Kreuzungssteuerung: Die Bahn hat Vorrang. Autos bekommen nur Gruen,
+     wenn keine Bahn in Reichweite ist; naht der Zug, endet Auto-Gruen sofort.
+     Vor der Bahn-Freigabe liegen drei Sekunden Raeumzeit, und niemand bekommt
+     Gruen, solange Autos, Bremsunfaehige oder Querverkehr den Gleisbereich
+     noch belegen. Autos, die zu spaet zum Bremsen sind, fahren bei Rot durch
+     und halten die Bahn so lange auf, bis sie das Gleis verlassen haben. */
+
+  /* Geometrie einer Kreuzungszufahrt. arm.sn/cs sind Sinus/Cosinus des
+     Winkels Strasse minus Gleis. dIn ist die Strassenkoordinate, an der die
+     Fahrzeugmitte den Gleisbereich beruehrt, dOut, wo sie ihn verlassen hat;
+     Spurversatz, Fahrzeuglaenge und Kreuzungswinkel sind enthalten. */
+  function armEntry(arm, dir, len, wid) {
+    /* Vorberechnete Polylinien-Geometrie (Max-Auto) gilt fuer alle Autos:
+       etwas frueher halten ist sicher, und Bogen fehlten in der Formel. */
+    const g = arm.geo && arm.geo[dir];
+    if (g) return g;
+    const sn = arm.sn, cs = arm.cs;
+    const sa = Math.max(0.05, Math.abs(sn));
+    const shift = -(dir * XC.laneOff) * cs / sn;
+    const half = (XC.railHalf + (len / 2) * sa + (wid / 2) * Math.abs(cs)) / sa;
+    return { half, dIn: arm.dRoad + shift - dir * half, dOut: arm.dRoad + shift + dir * half };
+  }
+  function carArm(car, crossing) {
+    return crossing.roads.find(a => a.road === car.path) || null;
+  }
+  function carGap(car, arm) {
+    return (armEntry(arm, car.dir, car.len, car.wid).dIn - car.d) * car.dir;
+  }
+  function carDemand(c) {
+    let n = 0;
+    for (const car of streetCars) {
+      const arm = carArm(car, c);
+      if (!arm) continue;
+      const gap = carGap(car, arm);
+      if (gap > 0 && gap < XC.carReq) n++;
+    }
+    return n;
+  }
+  /* Haltplan bei Rot: 'line' = vor der Haltlinie, 'edge' = notfalls direkt
+     vor dem Gleis, 'run' = zu spaet fuer eine Bremsung (durchfahren, zaehlt
+     als Raeumfall), 'clear' = schon im Gleisbereich. */
+  function carStopPlan(car, arm) {
+    const gap = carGap(car, arm);
+    if (gap <= 0) return { gap, mode: 'clear' };
+    const need = car.v * car.v / (2 * XC.brakeHard) * 1.15 + 0.12;
+    if (gap - XC.stopPad >= need) return { gap, mode: 'line', room: gap - XC.stopPad };
+    /* Wer (fast) steht, kann immer halten - auch wenn die Haltlinie sehr
+       dicht vor der Karosserie liegt. Sonst gaelte ein sicher gestelltes
+       Auto als "zu spaet" und faehrt bei Rot wieder los. */
+    if (car.v <= 0.6 || gap - 0.3 >= need) return { gap, mode: 'edge' };
+    return { gap, mode: 'run' };
+  }
+  /* Ist hinter dem Gleis genug Platz, ohne den Querverkehr zu blockieren? */
+  function carExitClear(car, arm) {
+    if (!car.lead) return true;
+    const e = armEntry(arm, car.dir, car.len, car.wid);
+    const exitC = e.dOut + car.dir * XC.exitPad;
+    const behindLead = car.lead.d - car.dir * (car.lead.len / 2 + car.len / 2 + 1.4);
+    return (behindLead - exitC) * car.dir >= 0;
+  }
+  function crossingInTram(c) {
+    const nose = S.s, tail = S.s - tlen();
+    return nose > c.sMin - 3 && tail < c.sMax + 7;
+  }
+  function crossingTramH(c) {
+    return Math.max(XC.reserveT, c.tClear || XC.reserveT);
+  }
+  function crossingTramReq(c) {
+    /* Ab 3 m vor dem ersten Arm gilt der Zug als im Bereich, davor als
+       Anforderung. Die Vorlaufzeit T reicht fuer die Raeumzeit plus das
+       langsamste Auto, das nicht mehr bremsen kann; der Zug koennte in der
+       Zwischenzeit hoechstens mit seiner Beschleunigung herankommen. */
+    const nose = S.s, tail = S.s - tlen();
+    if (nose > c.sMin - 3) return tail < c.sMax + 7;
+    const dist = (c.sMin - 3) - nose;
+    const T = crossingTramH(c);
+    const a = veh().accel;
+    return dist <= Math.max(0, S.v) * T + 0.5 * a * T * T + XC.reservePad;
+  }
+  function carGreen(c) { return c.state === 'car'; }
   function crossPhase(c) {
-    const nose = S.s, tail = S.s - tlen();
-    if (nose > c.s - 9 && tail < c.s + 6) return 'tram';   /* Zug im Bereich, schuetzt sich selbst */
-    if (crossingOccupied(c)) return 'cross';               /* Querverkehr raeumt noch */
-    const t = ((S.t + c.skew) % X_CYC + X_CYC) % X_CYC;
-    if (t < X_T_GREEN) return 'tram';
-    if (t < X_T_GREEN + X_T_CLEAR) return 'clear';
-    return 'cross';
+    if (c.state === 'tram') return 'tram';
+    if (c.state === 'car') return 'cross';
+    return 'clear';
   }
+  function tramGreen(c) { return c.state === 'tram'; }
   function crossingOccupied(c) {
-    /* Querverkehr auf den Gleisen: Fussgaenger/Autos der Kreuzung und der
-       fliessende Strassenverkehr, der dort gerade steht. */
-    if (c.carBlock) return true;
-    return crossers.some(p => !p.cleared && Math.abs(p.s - c.s) < 6 && Math.abs(p.off) < 7);
+    /* Physisch im Gleisbereich: Autos auf dem Gleis, Autos, die bei Rot
+       nicht mehr bremsen koennen, und Querverkehr auf dem Gleis. Ein Auto,
+       das vor der Haltlinie wartet, zaehlt nicht als Raeumfall. */
+    const red = !carGreen(c);
+    for (const car of streetCars) {
+      if (car.teleport) continue;
+      const arm = carArm(car, c);
+      if (!arm) continue;
+      const gap = carGap(car, arm);
+      const half = armEntry(arm, car.dir, car.len, car.wid).half;
+      if (gap <= 0 && gap > -2 * half - 0.2) return true;
+      if (red && gap > 0 && carStopPlan(car, arm).mode === 'run') return true;
+    }
+    for (const p of crossers) {
+      if (p.cross != null ? p.cross !== c : Math.abs(p.s - c.s) >= 8) continue;
+      const hw = p.kind === 'car' ? 2.3 : p.kind === 'bike' ? 0.95 : 0.4;
+      if (Math.abs(p.off - tramOff(c.s)) < TRAM_W / 2 + hw + 0.4) return true;
+    }
+    return false;
   }
-  /* Sekunden, die der Querverkehr an dieser Kreuzung noch Gruen hat (0 = keine) */
-  function crossRemaining(c) {
-    const t = ((S.t + c.skew) % X_CYC + X_CYC) % X_CYC;
-    return t < X_T_GREEN + X_T_CLEAR ? 0 : X_CYC - t;
-  }
-  function tramGreen(c) {
-    /* Gruen nur in der Bahnphase. Ist der Zug schon ueber die Haltlinie,
-       bleibt die Fahrt gesichert; steht noch jemand im Kreuzungsbereich,
-       bleibt Rot, bis geraeumt ist. */
-    const nose = S.s, tail = S.s - tlen();
-    if (crossingOccupied(c)) return tail > c.s - 2;  /* nur wenn der Zug nicht mehr halten kann */
-    if (nose > c.s - 9 && tail < c.s + 6) return true;
-    return crossPhase(c) === 'tram';
+  function updateCrossings(dt) {
+    for (const c of crossings) {
+      c.t += dt;
+      const inTram = crossingInTram(c);
+      const tramReq = crossingTramReq(c);
+      const occupied = crossingOccupied(c);
+      c.carReq = carDemand(c);
+      c.tramReq = tramReq;
+      c.occupied = occupied;
+      if (c.state === 'tram') {
+        /* Bahn-Gruen bleibt, bis der Zug durch ist. Autos bekommen erst
+           Gruen, wenn keine Bahn in Reichweite ist und jemand wartet. */
+        if (!tramReq && c.carReq > 0) { c.state = 'tramClear'; c.t = 0; }
+      } else if (c.state === 'tramClear') {
+        /* Raeumzeit nach der Bahn; naht schon die naechste Bahn, bleibt Rot. */
+        if (!occupied) {
+          if (tramReq || inTram) { c.state = 'tram'; c.t = 0; }
+          else if (c.t >= XC.clear) { c.state = c.carReq > 0 ? 'car' : 'tram'; c.t = 0; }
+        }
+      } else if (c.state === 'car') {
+        /* Sobald die Bahn in Reichweite kommt, endet Auto-Gruen sofort. */
+        if (tramReq || inTram) { c.state = 'carClear'; c.t = 0; }
+      } else {   /* carClear: Raeumzeit vor der Bahn-Freigabe */
+        if (c.t >= XC.clear && !occupied) {
+          c.state = (tramReq || inTram) ? 'tram' : c.carReq > 0 ? 'car' : 'tram';
+          c.t = 0;
+        }
+      }
+    }
   }
 
   /* Straßenbahn-Ampeln: an jeder Haltestelle und an den Straßenkreuzungen */
@@ -519,98 +862,313 @@
     signals.sort((a, b) => a.s - b.s);
   }
 
-  function roadNear(px, py, reach) {
-    for (let n = 0; n < 40; n++) {
-      const path = roadPaths[Math.floor(Math.random() * roadPaths.length)];
-      if (!path) break;
-      const d = Math.random() * path.len;
-      const p = streetPoint(path, d);
-      if (Math.hypot(p.x - px, p.y - py) < reach) return { path, d };
-    }
-    return null;
-  }
-  /* Sucht einen Strassenpunkt weit weg vom Zug - fuer die Umsetzung eines
-     Autos, das im Gleisbereich stand. */
-  function carFarAway() {
-    const me = offsetPoint(S.s, TRACK_OFF);
-    for (let n = 0; n < 40; n++) {
-      const path = roadPaths[Math.floor(Math.random() * roadPaths.length)];
-      const d = Math.random() * path.len;
+  /* Sucht einen Strassenpunkt in einem Abstandsfenster um den Zug. Damit
+     tauchen Autos ausserhalb des Bildes auf, statt vor der Kamera zu poppen. */
+  function roadSpot(minD, maxD) {
+    const me = offsetPoint(S.s, tramOff(S.s));
+    const near = crossings.filter(c => Math.abs(c.s - S.s) < 650);
+    for (let n = 0; n < 90; n++) {
+      let path, d;
+      if (near.length && Math.random() < 0.55) {
+        /* Zufahrt einer nahen Kreuzung: dort entsteht echter Rueckstau. */
+        const cr = near[Math.floor(Math.random() * near.length)];
+        const arm = cr.roads[Math.floor(Math.random() * cr.roads.length)];
+        path = arm.road;
+        d = arm.dRoad + (Math.random() < 0.5 ? -1 : 1) * (18 + Math.random() * 62);
+        if (d < 5 || d > path.len - 5) continue;
+      } else {
+        path = roadPaths[Math.floor(Math.random() * roadPaths.length)];
+        if (!path) break;
+        d = 6 + Math.random() * Math.max(1, path.len - 12);
+      }
+      if (crossingAt(path, d)) continue;
       const p = streetPoint(path, d);
       const dist = Math.hypot(p.x - me.x, p.y - me.y);
-      if (dist > 140 && dist < 300) return { path, d };
+      if (dist >= minD && dist <= maxD) return { path, d, dist };
     }
     return null;
   }
-  function updateStreetTraffic(dt) {
-    if (!roadPaths.length) return;
-    const me = offsetPoint(S.s, TRACK_OFF);
+  function carNear(path, d, pad) {
     for (const c of streetCars) {
-      /* An Bahn/Kfz-Kreuzungen: bei Bahn-Gruen steht das Auto an der Haltlinie.
-         Gewartet wird nur VOR der Kreuzung; steht ein Auto schon auf den
-         Gleisen, raeumt es die Kreuzung, statt dort liegen zu bleiben. */
-      let hold = false;
-      for (const cr of crossings) {
-        if (cr.road !== c.path) continue;
-        const gap = c.dir > 0 ? cr.dRoad - c.d : c.d - cr.dRoad;
-        if (gap > 2.4 && gap < 22 && tramGreen(cr)) { hold = true; break; }
-      }
-      const want = hold ? 0 : (c.vmax || c.v);
-      c.v += (want - c.v) * Math.min(1, dt * 3.4);
-      if (c.v < 0.03) c.v = 0;
-      c.d += c.dir * c.v * dt;
-      if (c.d > c.path.len) { c.d = c.path.len; c.dir = -1; }
-      if (c.d < 0) { c.d = 0; c.dir = 1; }
-      const p = streetPoint(c.path, c.d);
-      if (Math.hypot(p.x - me.x, p.y - me.y) > 320) {
-        const np = roadNear(me.x, me.y, 120);
-        if (np) { c.path = np.path; c.d = np.d; c.dir = Math.random() < 0.5 ? 1 : -1; }
-      }
-      /* Der Zug ist ein echtes Hindernis: steht ein Auto auf den Gleisen,
-         muss der Spieler bremsen. Sonst gibt es einen Zusammenstoß. */
-      if (Math.hypot(p.x - me.x, p.y - me.y) < 80) {
-        const tp = trackNear(p.x, p.y, S.s, 100);
-        if (tp) {
-          const dAng = p.ang - tp.ang;
-          const hw = Math.abs(c.len / 2 * Math.sin(dAng)) + Math.abs(c.wid / 2 * Math.cos(dAng));
-          const hl = Math.abs(c.len / 2 * Math.cos(dAng)) + Math.abs(c.wid / 2 * Math.sin(dAng));
-          if (Math.abs(tp.off - TRACK_OFF) < 1.325 + hw) {
-            if (tp.s > S.s - tlen() - hl && tp.s < S.s + hl) {
-              if (!c.warned && S.v > 0.6) {
-                c.warned = true;
-                showMsg('Auto auf den Gleisen · bremsen!', 'bad');
-              }
-              if (S.v > 0.7) {
-                S.v = 0; S.carHitT = 1.2;
-                if (S.story) S.story.hits++;
-                S.score -= 80; S.mood = Math.max(0, S.mood - 8);
-                toast('Zusammenstoß mit Auto · −80');
-                showMsg('Unfall mit Auto · das Auto wird aus dem Gleisbereich geholt.', 'bad');
-                /* Das Auto verschwindet sofort aus dem Gleisbereich, damit der
-                   Zug nicht dauerhaft blockiert wird. */
-                const spot = carFarAway();
-                if (spot) {
-                  c.path = spot.path; c.d = spot.d;
-                  c.dir = Math.random() < 0.5 ? 1 : -1;
-                  c.v = c.vmax; c.warned = false;
-                } else c.teleport = true;
-              }
-            } else c.warned = false;
-          } else c.warned = false;
+      if (c.path !== path) continue;
+      if (Math.abs(c.d - d) < pad) return true;
+    }
+    return false;
+  }
+  function crossingAt(path, d) {
+    for (const cr of crossings) {
+      for (const arm of cr.roads) {
+        if (arm.road !== path) continue;
+        for (const dir of [-1, 1]) {
+          const e = armEntry(arm, dir, 6.2, 2.2);
+          if (d > Math.min(e.dIn, e.dOut) - 10 && d < Math.max(e.dIn, e.dOut) + 10) return true;
         }
       }
     }
-    /* Nach der Bewegung: steht ein Auto auf den Gleisen einer Kreuzung, bekommt
-       die Bahn dort Rot. Das gilt auch fuer den fliessenden Strassenverkehr. */
-    for (const cr of crossings) {
-      cr.carBlock = false;
-      const tp = offsetPoint(cr.s, 0);
-      for (const c of streetCars) {
-        if (c.teleport || c.path !== cr.road) continue;
-        if (Math.abs(c.d - cr.dRoad) > 4.2) continue;
-        const p = streetPoint(c.path, c.d);
-        if (Math.hypot(p.x - tp.x, p.y - tp.y) < 4.2) { cr.carBlock = true; break; }
+    return false;
+  }
+  function freeRoadSpot(minD, maxD) {
+    for (let n = 0; n < 14; n++) {
+      const spot = roadSpot(minD, maxD);
+      if (spot && !carNear(spot.path, spot.d, 9)) return spot;
+    }
+    return null;
+  }
+  function seedStreetCars() {
+    streetCars = [];
+    for (let i = 0; i < 24; i++) spawnStreetCar();
+  }
+
+  /* Wahrzeichen der aktuellen Linie: Position entlang der Strecke, Abstand
+     und Seite kommen aus assets/game/landmarks.json (echte OSM-Lage). */
+  function buildLandmarkLine() {
+    landmarksNear = [];
+    if (!landmarks.length || !segs.length) return;
+    for (const lm of landmarks) {
+      const v = lm.lines && lm.lines[S.lineId];
+      if (!v) continue;
+      const range = lm.far ? 470 : 300;
+      if (v[1] > range) continue;
+      landmarksNear.push({ ref: lm, s: v[0], d: v[1], side: v[2] });
+    }
+    landmarksNear.sort((a, b) => a.s - b.s);
+  }
+
+  /* Strassenlaternen entlang der Gleise und eine Leuchte je Bahnsteig.
+     Sie werden bei Tag als Pfosten gezeichnet und bei Nacht als Licht. */
+  function buildAmbient() {
+    streetLamps = [];
+    const rng = mulberry32(hashStr(S.lineId + '-licht'));
+    const seen = new Set();
+    const addLamp = (x, y) => {
+      const k = Math.round(x / 7) + ',' + Math.round(y / 7);
+      if (seen.has(k)) return;
+      seen.add(k);
+      streetLamps.push({ x, y });
+    };
+    const skipRoad = /footway|path|steps|bridleway|cycleway|track|service|pedestrian/;
+    for (const path of roadPaths) {
+      if ((path.c || 0) < 3.0 || path.len < 34 || skipRoad.test(path.t)) continue;
+      let d = 12 + rng() * 10;
+      let flip = rng() < 0.5 ? 1 : -1;
+      while (d < path.len - 8) {
+        const pd = d;
+        d += 22 + rng() * 14;
+        flip = -flip;
+        const p = streetPoint(path, pd);
+        const near = nearestTrackPoint(p.x, p.y, 46);
+        if (!near || near.dist < 8 || near.dist > 42) continue;
+        if (crossingAt(path, pd)) continue;
+        const r = rightOf(p.ang);
+        const off = flip * (path.c / 2 + 1.1);
+        addLamp(p.x + r[0] * off, p.y + r[1] * off);
       }
+    }
+    for (const st of stops) {
+      if (st.skip) continue;
+      const p = offsetPoint(st.s - 2, TRACK_OFF + 5.9);
+      addLamp(p.x, p.y);
+    }
+  }
+
+  function hideLmk() {
+    const el = $('lmk');
+    if (el) el.classList.remove('on');
+  }
+  function resetLandmarks() {
+    S.spotted = new Set();
+    S.lmQueue = [];
+    S.lmCur = null;
+    S.lmT = 0; S.lmGap = 0;
+    hideLmk();
+    for (const lm of landmarksNear) if (lm.s < S.s + 25) S.spotted.add(lm.ref.id);
+  }
+  function updateLandmarks() {
+    for (const lm of landmarksNear) {
+      if (lm.s - S.s > 46 || lm.s - S.s <= -25) continue;
+      if (S.spotted.has(lm.ref.id)) continue;
+      S.spotted.add(lm.ref.id);
+      S.lmQueue.push(lm);
+    }
+  }
+  function updateLmkCard(dt) {
+    const el = $('lmk');
+    if (!el) return;
+    /* Karte und Timer stehen still, solange pausiert wird oder ein
+       Entscheidungsdialog offen ist. */
+    if (S.paused || S.decide) return;
+    if (S.lmT > 0) {
+      S.lmT -= dt;
+      if (S.lmT <= 0) { el.classList.remove('on'); S.lmCur = null; S.lmT = 0; S.lmGap = 1.1; }
+      return;
+    }
+    if (S.lmGap > 0) { S.lmGap -= dt; return; }
+    if (!S.lmQueue.length || S.paused || S.finished) return;
+    const lm = S.lmQueue.shift();
+    S.lmCur = lm;
+    S.lmT = 5.6;
+    $('lmkName').textContent = lm.ref.name;
+    $('lmkSub').textContent = lm.ref.sub || '';
+    const dir = lm.side < 0 ? '◀ LINKS' : lm.side > 0 ? 'RECHTS ▶' : 'AUF DER STRECKE';
+    const dist = lm.d > 8 ? ' · ca. ' + Math.max(10, Math.round(lm.d / 10) * 10) + ' m' : '';
+    $('lmkDir').textContent = dir + dist;
+    el.dataset.kind = lm.ref.kind || '';
+    el.classList.remove('on');
+    void el.offsetWidth;
+    el.classList.add('on');
+  }
+  /* Prueft, ob der tatsaechlich gezeichnete Autokoerper (mit Spurversatz)
+     den Zug beruehrt. Satz trennender Achsen fuer zwei Rechtecke im
+     Gleiskoordinatensystem (laengs s, quer off). */
+  function carTouchesTram(car, p) {
+    const lane = car.dir > 0 ? 1 : -1;
+    const cx = p.x - Math.sin(p.ang) * XC.laneOff * lane;
+    const cy = p.y + Math.cos(p.ang) * XC.laneOff * lane;
+    const tp = trackNearRail(cx, cy, S.s, 125);
+    if (!tp) return false;
+    const rel = p.ang - tp.ang;
+    const ca = Math.cos(rel), sa = Math.sin(rel);
+    const ts0 = S.s - tlen() - tp.s - 0.05, ts1 = S.s - tp.s + 0.05;
+    const bandO = tramOff(tp.s);
+    const to0 = bandO - TRAM_W / 2 - 0.05, to1 = bandO + TRAM_W / 2 + 0.05;
+    const acx = (ts0 + ts1) / 2, acy = (to0 + to1) / 2;
+    const ahx = (ts1 - ts0) / 2, ahy = (to1 - to0) / 2;
+    const axes = [[1, 0], [0, 1], [ca, sa], [-sa, ca]];
+    for (const [ax, ay] of axes) {
+      const dist = Math.abs(acx * ax + (acy - tp.off) * ay);
+      const ea = ahx * Math.abs(ax) + ahy * Math.abs(ay);
+      const eb = (car.len / 2) * Math.abs(ca * ax + sa * ay) +
+                 (car.wid / 2) * Math.abs(-sa * ax + ca * ay);
+      if (dist > ea + eb) return false;
+    }
+    return true;
+  }
+  function updateStreetTraffic(dt) {
+    if (!roadPaths.length) return;
+    const me = offsetPoint(S.s, tramOff(S.s));
+    /* Abstand zum Vordermann: Autos fahren in der Kolonne, statt
+       durcheinanderzupassen. */
+    for (const c of streetCars) { c.gap = Infinity; c.lead = null; }
+    for (const c of streetCars) {
+      for (const o of streetCars) {
+        if (o === c || o.path !== c.path || o.dir !== c.dir) continue;
+        const gap = c.dir > 0 ? o.d - c.d : c.d - o.d;
+        if (gap > 0 && gap < c.gap) { c.gap = gap; c.lead = o; }
+      }
+    }
+    for (const c of streetCars) {
+      if (c.evade > 0) c.evade -= dt;
+      let limit = c.vmax;
+      let hard = false;        // Notbremsung vor dem Gleis
+      let hold = false;        // muss an mindestens einer Kreuzung warten
+      let hurry = c.evade > 0; // zuegig raeumen (Klingel, Zug im Weg)
+      /* Rote Autolampe, blockierte Ausfahrt oder Klingel: an jeder Kreuzung
+         entscheidet die eigene Phase. Autos fahren nur ein, wenn die Ausfahrt
+         frei ist, und nie bei Rot in den Gleisbereich. */
+      for (const cr of crossings) {
+        const arm = carArm(c, cr);
+        if (!arm) continue;
+        const gap = carGap(c, arm);
+        if (gap <= 0) { hurry = true; continue; }   // schon im Gleisbereich: rausfahren
+        if (c.evade > 0) continue;                  // Klingel schickt ihn durch
+        const green = carGreen(cr);
+        if (green && carExitClear(c, arm)) continue;
+        const plan = carStopPlan(c, arm);
+        if (plan.mode === 'run') {
+          if (!green) { hurry = true; continue; }   // Rot, zu spaet: durch und raeumen
+          hold = true; limit = 0; hard = true;      // Ausfahrt dicht: nicht einfahren
+          continue;
+        }
+        if (plan.mode === 'line') {
+          hold = true;
+          limit = Math.min(limit, Math.sqrt(2 * XC.brakeComf * Math.max(0, plan.room)));
+        } else if (plan.mode === 'edge') {
+          hold = true; limit = 0; hard = true;
+        }
+      }
+      /* Vordermann: gleiche Spur, gleiche Richtung, Sicherheitsabstand. */
+      if (c.lead) {
+        const free = c.gap - (c.len + c.lead.len) / 2 - 1.2;
+        if (free < 2.0 + c.v * 0.55) {
+          limit = Math.min(limit, Math.max(0, c.lead.v) * (free < 0.4 ? 0 : 0.85));
+        }
+        if (c.gap < (c.len + c.lead.len) / 2 + 0.8) limit = 0;
+      }
+      const want = Math.max(0, Math.min(c.vmax, limit));
+      const dv = want - c.v;
+      const rate = dv > 0 ? (hurry ? XC.accelRun : XC.accel)
+        : (hard ? XC.brakeHard : 4.2);
+      c.v += Math.max(-rate * dt, Math.min(rate * dt, dv));
+      if (c.v < 0.04) c.v = 0;
+      c.braking = dv < -0.15 && c.v > 0.05;
+      const prevD = c.d;
+      c.d += c.dir * c.v * dt;
+      /* Sicherheitsnetz: wer warten muss, rollt nie in den Gleisbereich. */
+      if (hold && !(c.evade > 0)) {
+        for (const cr of crossings) {
+          const arm = carArm(c, cr);
+          if (!arm) continue;
+          if (carGreen(cr) && carExitClear(c, arm)) continue;
+          const e = armEntry(arm, c.dir, c.len, c.wid);
+          const before = (e.dIn - prevD) * c.dir;
+          const after = (e.dIn - c.d) * c.dir;
+          if (before > 0 && after <= 0.05) {
+            c.d = e.dIn - c.dir * 0.05;
+            c.v = 0; c.braking = false;
+            break;
+          }
+        }
+      }
+      if (c.d > c.path.len - 0.01 || c.d < 0.01) {
+        /* Am Strassenende verschwindet der Wagen und taucht auf einer
+           anderen Strasse wieder auf – kein Wenden mitten im Bild. */
+        const spot = freeRoadSpot(120, 320);
+        if (spot) {
+          c.path = spot.path; c.d = spot.d;
+          c.dir = Math.random() < 0.5 ? 1 : -1;
+          c.v = c.vmax * 0.6; c.warned = false; c.blockT = 0;
+        } else {
+          c.d = Math.max(0.1, Math.min(c.path.len - 0.1, c.d));
+          c.dir *= -1; c.v = 0;
+        }
+      }
+      const p = streetPoint(c.path, c.d);
+      const lane = c.dir > 0 ? 1 : -1;
+      const lx = p.x - Math.sin(p.ang) * XC.laneOff * lane;
+      const ly = p.y + Math.cos(p.ang) * XC.laneOff * lane;
+      if (Math.hypot(lx - me.x, ly - me.y) > 380) {
+        const spot = freeRoadSpot(150, 340);
+        if (spot) { c.path = spot.path; c.d = spot.d; c.dir = Math.random() < 0.5 ? 1 : -1; c.v = c.vmax * 0.7; }
+      }
+      /* Der Zug ist ein echtes Hindernis: steht ein Auto auf den Gleisen,
+         muss der Spieler bremsen. Sonst gibt es einen Zusammenstoß. */
+      if (Math.hypot(lx - me.x, ly - me.y) < 85 && carTouchesTram(c, p)) {
+        if (!c.warned && S.v > 0.6) {
+          c.warned = true;
+          showMsg('Auto auf den Gleisen · bremsen oder klingeln!', 'bad');
+        }
+        /* Steht der Zug vor dem Auto, fährt das Auto nach kurzer Zeit
+           selbst weiter – ein Dauerblock ist damit ausgeschlossen. */
+        if (S.v <= 0.7) {
+          c.blockT = (c.blockT || 0) + dt;
+          if (c.blockT > 1.4) { c.evade = 2.6; c.blockT = 0; }
+        } else c.blockT = 0;
+        if (S.v > 1.2) {
+          S.v = 0; S.carHitT = 1.2;
+          if (S.story) S.story.hits++;
+          S.score -= 80; S.mood = Math.max(0, S.mood - 8);
+          toast('Zusammenstoß mit Auto · −80');
+          showMsg('Unfall mit Auto · das Auto wird aus dem Gleisbereich geholt.', 'bad');
+          /* Das Auto verschwindet sofort aus dem Gleisbereich, damit der
+             Zug nicht dauerhaft blockiert wird. */
+          const spot = freeRoadSpot(140, 300);
+          if (spot) {
+            c.path = spot.path; c.d = spot.d;
+            c.dir = Math.random() < 0.5 ? 1 : -1;
+            c.v = c.vmax; c.warned = false; c.evade = 0; c.blockT = 0;
+          } else c.teleport = true;
+        }
+      } else if (c.warned) { c.warned = false; c.blockT = 0; }
     }
     if (streetCars.some(c => c.teleport)) streetCars = streetCars.filter(c => !c.teleport);
   }
@@ -728,6 +1286,7 @@
       ctx.fillRect(it.p[0] - 1.0, it.p[1] - 1.0, 2.0, 2.0);
     }
 
+    drawLandmarks(x0, y0, x1, y1);
     drawTracks(S.s - 140, S.s + 140);
     drawStops();
     drawWalkers();
@@ -735,7 +1294,10 @@
     drawSwitches();
     drawNarrows();
     drawSignals();
+    drawCarSignals();
     drawDepot();
+    drawStreetFurniture(cam, Z);
+    drawLandmarkSigns(x0, y0, x1, y1);
 
     for (const o of oncoming) {
       if (o.s + o.len < S.s - 200 || o.s > S.s + 200) continue;
@@ -757,6 +1319,8 @@
     ctx.restore();
 
     drawNightAndWeather(fa);
+    if (SET.night) drawNightLights(cam, Z, fa, near, x0, y0, x1, y1);
+    updateLandmarkEdge(cam, Z, fa);
     drawMinimap(fa);
   }
 
@@ -789,8 +1353,13 @@
     for (const c of streetCars) {
       const p = streetPoint(c.path, c.d);
       const ang = c.dir > 0 ? p.ang : p.ang + Math.PI;
+      /* Rechtsverkehr: Gegenrichtungen fahren auf ihrer eigenen Spur,
+         statt sich auf der Mittellinie zu durchdringen. */
+      const lane = c.dir > 0 ? 1 : -1;
+      const lx = p.x - Math.sin(p.ang) * 1.0 * lane;
+      const ly = p.y + Math.cos(p.ang) * 1.0 * lane;
       ctx.save();
-      ctx.translate(p.x, p.y);
+      ctx.translate(lx, ly);
       ctx.rotate(ang);
       ctx.fillStyle = 'rgba(30,40,25,.3)';
       ctx.fillRect(-c.len / 2 + 0.3, -c.wid / 2 + 0.45, c.len, c.wid);
@@ -798,6 +1367,11 @@
       ctx.fillRect(-c.len / 2, -c.wid / 2, c.len, c.wid);
       ctx.fillStyle = '#202a33';
       ctx.fillRect(-c.len * 0.1, -c.wid * 0.36, c.len * 0.34, c.wid * 0.72);
+      if (c.braking) {
+        ctx.fillStyle = '#ff5a3c';
+        ctx.fillRect(-c.len / 2 + 0.15, -c.wid / 2 + 0.18, 0.35, 0.5);
+        ctx.fillRect(-c.len / 2 + 0.15, c.wid / 2 - 0.68, 0.35, 0.5);
+      }
       ctx.restore();
     }
   }
@@ -822,6 +1396,46 @@
       if (!st.stepFree) {
         const rp = offsetPoint(st.s - 6, TRACK_OFF + 2.9);
         rectAt(rp.x, rp.y, rp.ang, 1.1, 1.1, '#2f6fb0', '#101418');
+      }
+
+      if (!st.skip) {
+        /* Werbetafel, Fahrscheinautomat, Bank und Radbuegel */
+        const ad = offsetPoint(st.s - 9, TRACK_OFF + 5.3);
+        rectAt(ad.x, ad.y, ad.ang, 2.4, 0.75, '#e9eef0', '#39434d');
+        const pc = ['#ff5d73', '#3aa0ff', '#ffc247', '#9a7ad6'][(st.poster || 0) & 3];
+        ctx.save();
+        ctx.translate(ad.x, ad.y); ctx.rotate(ad.ang);
+        ctx.fillStyle = pc; ctx.fillRect(-0.95, -0.22, 1.9, 0.44);
+        ctx.restore();
+        const tm = offsetPoint(st.s + 9.6, TRACK_OFF + 5.4);
+        rectAt(tm.x, tm.y, tm.ang, 0.95, 1.15, '#2b5f9e', '#132a45');
+        ctx.save();
+        ctx.translate(tm.x, tm.y); ctx.rotate(tm.ang);
+        ctx.fillStyle = '#cfe6ff'; ctx.fillRect(-0.12, -0.4, 0.24, 0.42);
+        ctx.restore();
+        const bn = offsetPoint(st.s - 3.2, TRACK_OFF + 5.6);
+        rectAt(bn.x, bn.y, bn.ang, 2.1, 0.55, '#8a6538', '#3e2c16');
+        if (st.bike) {
+          const br = offsetPoint(st.s + 6.8, TRACK_OFF + 5.7);
+          ctx.save();
+          ctx.translate(br.x, br.y); ctx.rotate(br.ang);
+          ctx.strokeStyle = '#2b3239'; ctx.lineWidth = 0.26;
+          ctx.beginPath();
+          ctx.arc(-0.75, 0, 0.42, 0, Math.PI * 2);
+          ctx.moveTo(1.17, 0); ctx.arc(0.75, 0, 0.42, 0, Math.PI * 2);
+          ctx.moveTo(-0.75, 0); ctx.lineTo(0, -0.55); ctx.lineTo(0.75, 0);
+          ctx.stroke();
+          ctx.restore();
+        }
+        /* Zusaetzliche Wartende und eine Person, die am Bahnsteig auf und ab geht */
+        for (let i = 0; i < (st.extra || 0); i++) {
+          const q = offsetPoint(st.s - 1 + i * 1.7, TRACK_OFF + (i % 2 ? 3.25 : 4.75));
+          drawPersonAt(q.x, q.y, S.t * 1.8 + st.walkSeed + i,
+            ['#7a4b6b', '#3d6a58', '#6a5a2d', '#445b7a'][(i + (st.poster || 0)) & 3], false);
+        }
+        const wv = 0.5 + 0.5 * Math.sin(S.t * 0.42 + st.walkSeed);
+        const wl = offsetPoint(st.s - 10 + wv * 20, TRACK_OFF + 3.15);
+        drawPersonAt(wl.x, wl.y, S.t * 10 + st.walkSeed, '#d0d7de', false);
       }
 
       const n = Math.min(8, st.wait + (S.boardStop === st ? S.board : 0));
@@ -870,10 +1484,16 @@
             const p = offsetPoint(s, side * 3.6);
             rectAt(p.x, p.y, p.ang, 2.4, 0.8, ((s / 10) | 0) % 2 ? '#e8642c' : '#f1e9d8', '#5b3a24');
           }
+          if (((s / 10) | 0) % 2 === 0) {
+            const bp = offsetPoint(s + 1.5, 3.6);
+            drawBeacon(bp.x, bp.y);
+          }
         }
       } else {
         const p = offsetPoint(si.s0 - 8, TRACK_OFF + 2.2);
         rectAt(p.x, p.y, p.ang, 2.6, 2.2, '#f0c81e', '#5b4a06');
+        const bp = offsetPoint(si.s0 - 6.4, TRACK_OFF + 2.2);
+        drawBeacon(bp.x, bp.y);
       }
     }
   }
@@ -881,66 +1501,137 @@
   function drawSignals() {
     /* Signale muessen auch bei Standard-Zoom klar lesbar sein: die Leinwand
        rendert intern klein, deshalb Mindestgroesse auf dem Schirm. Die
-       Innenkante bleibt am Gleis, das Gehaeuse waechst nach aussen. */
-    const k = Math.max(1, Math.min(2.8, 26 / (5.3 * S.zoom)));
+       Innenkante bleibt 2,55 m neben der Gleismitte, das Gehaeuse waechst
+       nach aussen. */
+    const k = Math.max(1, Math.min(2.4, 22 / (4.6 * S.zoom)));
     for (const g of signals) {
       if (g.s < S.s - 160 || g.s > S.s + 280) continue;
-      const p = offsetPoint(g.s, TRACK_OFF + 3.1 + (k - 1) * 2.65);
+      /* Das Gehaeuse steht quer zum Gleis: der liegende Balken liegt damit
+         auch auf dem Schirm quer zur Fahrtrichtung, der senkrechte laengs. */
+      const p = offsetPoint(g.s, TRACK_OFF + 2.55 + 2.3 * k);
       const asp = signalAspect(g);
       ctx.save();
       ctx.translate(p.x, p.y);
-      ctx.rotate(p.ang);
+      ctx.rotate(p.ang + Math.PI / 2);
       ctx.scale(k, k);
       /* Mast */
       ctx.fillStyle = '#1a2028';
-      ctx.fillRect(-0.18, -1.2, 0.36, 2.4);
+      ctx.fillRect(-0.16, -1.05, 0.32, 2.1);
       /* Schatten */
       ctx.fillStyle = 'rgba(0,0,0,0.28)';
-      ctx.fillRect(-2.75, -1.55, 5.5, 3.1);
+      ctx.fillRect(-2.4, -1.4, 4.8, 2.8);
       /* Gehäuse: heller Rahmen, dunkler Kasten */
       ctx.fillStyle = '#f7f2e2';
-      ctx.fillRect(-2.65, -1.4, 5.3, 2.8);
+      ctx.fillRect(-2.3, -1.25, 4.6, 2.5);
       ctx.fillStyle = '#0c1620';
-      ctx.fillRect(-2.45, -1.2, 4.9, 2.4);
-      /* Drei Lampen: Halt, Gerade, Abbiegen */
-      const slots = [
-        ['halt', -1.6, '#ff3b30'],
-        ['free', 0, '#27e06a'],
-        ['turn', 1.6, '#ffb020'],
-      ];
-      for (const [id, cx, col] of slots) {
+      ctx.fillRect(-2.1, -1.05, 4.2, 2.1);
+      /* Drei Formen statt Farben: liegender Balken = Halt, senkrechter
+         Balken = Fahrt, Schraege = Abzweig. Nur die aktive Form leuchtet
+         weiss, die anderen bleiben dunkel. */
+      const slots = [['halt', -1.25], ['free', 0], ['turn', 1.25]];
+      for (const [id, cx] of slots) {
         const on = (id === 'halt' && asp === 'halt') ||
           (id === 'free' && asp === 'free') ||
           (id === 'turn' && (asp === 'left' || asp === 'right'));
         if (on) {
-          ctx.globalAlpha = 0.30;
-          ctx.fillStyle = col;
+          ctx.fillStyle = 'rgba(247,245,236,0.16)';
           ctx.beginPath();
-          ctx.arc(cx, 0, 1.2, 0, Math.PI * 2);
+          ctx.arc(cx, 0, 0.9, 0, Math.PI * 2);
           ctx.fill();
-          ctx.globalAlpha = 1;
         }
-        ctx.fillStyle = on ? col : '#1b2a36';
-        ctx.beginPath();
-        ctx.arc(cx, 0, 0.64, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.save();
+        ctx.translate(cx, 0);
+        const form = () => {
+          ctx.beginPath();
+          if (id === 'halt') {
+            ctx.rect(-0.62, -0.23, 1.24, 0.46);
+          } else if (id === 'free') {
+            ctx.rect(-0.23, -0.72, 0.46, 1.44);
+          } else {
+            ctx.save();
+            ctx.rotate(asp === 'right' ? Math.PI / 4 : -Math.PI / 4);
+            ctx.rect(-0.59, -0.19, 1.18, 0.38);
+            ctx.restore();
+          }
+        };
         if (on) {
-          ctx.fillStyle = 'rgba(255,255,255,0.55)';
-          ctx.beginPath();
-          ctx.arc(cx - 0.16, -0.16, 0.2, 0, Math.PI * 2);
+          form();
+          ctx.fillStyle = '#f7f5ec';
           ctx.fill();
+        } else {
+          /* Auch die dunklen Formen bleiben als Umriss erkennbar – sonst
+             wirkt das Gehaeuse wie eine leere helle Platte. */
+          form();
+          ctx.strokeStyle = 'rgba(190,208,218,0.30)';
+          ctx.lineWidth = 0.07;
+          ctx.stroke();
         }
+        ctx.restore();
       }
       if (g.major && g.kind === 'cross') {
-        /* Erkenner-Platte "A" – die Ampel erkennt die Bahn */
+        /* Erkenner-Platte "A" – aussen neben dem Gehaeuse, damit sie keine
+           der drei Formen ueberdeckt. */
         ctx.fillStyle = '#f7f5ec';
-        ctx.fillRect(-2.2, -0.72, 0.5, 0.5);
+        ctx.fillRect(2.38, -0.22, 0.44, 0.44);
         ctx.fillStyle = '#0c1620';
-        ctx.fillRect(-2.12, -0.64, 0.07, 0.32);
-        ctx.fillRect(-2.0, -0.64, 0.07, 0.32);
-        ctx.fillRect(-2.12, -0.48, 0.22, 0.06);
+        ctx.fillRect(2.47, -0.15, 0.07, 0.3);
+        ctx.fillRect(2.59, -0.15, 0.07, 0.3);
+        ctx.fillRect(2.47, 0.0, 0.19, 0.06);
       }
       ctx.restore();
+    }
+  }
+
+  /* Rote und gruene Autolampen an jeder Zufahrt. Sie zeigen dieselbe Phase,
+     nach der die Autos fahren; die Haltlinie liegt vor dem Gleisbereich. */
+  function drawCarSignals() {
+    const k = Math.max(1, Math.min(2.2, 18 / (4.6 * S.zoom)));
+    for (const cr of crossings) {
+      if (cr.sMax < S.s - 170 || cr.sMin > S.s + 200) continue;
+      const green = carGreen(cr);
+      for (const arm of cr.roads) {
+        for (const dir of [-1, 1]) {
+          const e = armEntry(arm, dir, XC.carMaxLen, XC.carMaxWid);
+          /* Haltlinie dort, wo die Front eines Max-Autos mit stopPad Abstand
+             steht; bei sehr kurzen Zufahrten am sichtbaren Strassenanfang,
+             damit jede Zufahrt ihre Ampel bekommt. */
+          const dFront = Math.max(0.8, Math.min(arm.road.len - 0.8, e.dIn + dir * (XC.carMaxLen / 2 - XC.stopPad)));
+          const p0 = streetPoint(arm.road, dFront);
+          const r = rightOf(p0.ang);
+          const laneO = dir * XC.laneOff;
+          const sx = p0.x + r[0] * laneO, sy = p0.y + r[1] * laneO;
+          /* Haltlinie quer zur Fahrspur */
+          stroke([sx - r[0] * 1.15, sy - r[1] * 1.15, sx + r[0] * 1.15, sy + r[1] * 1.15],
+            0.32, 'rgba(246,248,242,0.85)', 'butt');
+          /* Pfosten mit Rot- und Gruenlampe rechts neben der Spur */
+          const dSig = Math.max(0.5, Math.min(arm.road.len - 0.5, dFront - dir * 0.6));
+          const ps = streetPoint(arm.road, dSig);
+          const lat = dir * (XC.laneOff + 1.8);
+          ctx.save();
+          ctx.translate(ps.x + r[0] * lat, ps.y + r[1] * lat);
+          ctx.rotate(ps.ang);
+          ctx.scale(k, k);
+          ctx.fillStyle = 'rgba(0,0,0,0.25)';
+          ctx.fillRect(-0.95, -0.55, 1.9, 1.1);
+          ctx.fillStyle = '#101820';
+          ctx.fillRect(-0.85, -0.45, 1.7, 0.9);
+          ctx.fillStyle = '#e8e4d6';
+          ctx.fillRect(-0.85, -0.45, 0.18, 0.9);
+          for (const [lx, col, on] of [[-0.38, '#ff3b30', !green], [0.38, '#35e06a', green]]) {
+            if (on) {
+              ctx.fillStyle = col;
+              ctx.beginPath(); ctx.arc(lx, 0, 0.26, 0, Math.PI * 2); ctx.fill();
+              ctx.globalAlpha = 0.25;
+              ctx.beginPath(); ctx.arc(lx, 0, 0.46, 0, Math.PI * 2); ctx.fill();
+              ctx.globalAlpha = 1;
+            } else {
+              ctx.fillStyle = '#33262a';
+              ctx.beginPath(); ctx.arc(lx, 0, 0.26, 0, Math.PI * 2); ctx.fill();
+            }
+          }
+          ctx.restore();
+        }
+      }
     }
   }
 
@@ -986,11 +1677,15 @@
             const p = offsetPoint(s, side * 3.3);
             rectAt(p.x, p.y, p.ang, 2.6, 0.8, ((s / 9) | 0) % 2 ? '#e8642c' : '#f1e9d8', '#5b3a24');
           }
+          if (((s / 9) | 0) % 2 === 0) {
+            const bp = offsetPoint(s + 1.2, 3.3);
+            drawBeacon(bp.x, bp.y);
+          }
         }
       }
       /* Einfahrsignal an beiden Enden des eingleisigen Abschnitts.
-         Mindestgroesse auf dem Schirm, damit Rot/Gruen bei Standard-Zoom
-         klar erkennbar ist; der Mastfuss bleibt am Gleis. */
+         Mindestgroesse auf dem Schirm, damit die Balkenformen bei
+         Standard-Zoom klar erkennbar sind; der Mastfuss bleibt am Gleis. */
       const ek = Math.max(1, Math.min(4.4, 16 / (0.98 * 2 * S.zoom)));
       const ends = nz.kind === 'single'
         ? [[nz.s0 - 22, 1], [nz.s1 + 22, -1]]
@@ -1014,15 +1709,17 @@
         ctx.beginPath();
         ctx.arc(p.x, p.y, 0.8 * ek, 0, Math.PI * 2);
         ctx.fill();
-        /* Lampe */
-        ctx.fillStyle = free ? '#27e06a' : '#ff3b30';
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, 0.52 * ek, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = 'rgba(255,255,255,0.6)';
-        ctx.beginPath();
-        ctx.arc(p.x - 0.14 * ek, p.y - 0.14 * ek, 0.16 * ek, 0, Math.PI * 2);
-        ctx.fill();
+        /* Form statt Farbe: senkrechter Balken = frei, liegender = Halt. */
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.ang + Math.PI / 2);
+        ctx.fillStyle = '#f7f5ec';
+        if (free) {
+          ctx.fillRect(-0.16 * ek, -0.52 * ek, 0.32 * ek, 1.04 * ek);
+        } else {
+          ctx.fillRect(-0.52 * ek, -0.16 * ek, 1.04 * ek, 0.32 * ek);
+        }
+        ctx.restore();
       }
     }
   }
@@ -1192,6 +1889,333 @@
     }
   }
 
+  /* ------------------------------------------------- Wahrzeichen-Zeichnung */
+  function drawLmShape(sh) {
+    if (sh.t === 'poly') {
+      const p = sh.p;
+      ctx.beginPath();
+      ctx.moveTo(p[0], p[1]);
+      for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i], p[i + 1]);
+      ctx.closePath();
+      if (sh.f && sh.f !== 'rgba(0,0,0,0)') { ctx.fillStyle = sh.f; ctx.fill(); }
+      if (sh.s) { ctx.strokeStyle = sh.s; ctx.lineWidth = sh.w || 0.5; ctx.lineJoin = 'round'; ctx.stroke(); }
+    } else if (sh.t === 'circ') {
+      ctx.beginPath();
+      ctx.arc(sh.x, sh.y, sh.r, 0, Math.PI * 2);
+      if (sh.f && sh.f !== 'rgba(0,0,0,0)') { ctx.fillStyle = sh.f; ctx.fill(); }
+      if (sh.s) { ctx.strokeStyle = sh.s; ctx.lineWidth = sh.w || 0.5; ctx.stroke(); }
+    } else if (sh.t === 'line') {
+      const p = sh.p;
+      ctx.beginPath();
+      ctx.moveTo(p[0], p[1]);
+      for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i], p[i + 1]);
+      ctx.strokeStyle = sh.c;
+      ctx.lineWidth = sh.w;
+      ctx.lineCap = sh.d || 'round';
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+    }
+  }
+  function drawLandmarks(x0, y0, x1, y1) {
+    for (const lm of landmarksNear) {
+      const r = lm.ref, b = r.bb;
+      if (b && (b[2] < x0 || b[0] > x1 || b[3] < y0 || b[1] > y1)) continue;
+      for (const sh of r.shapes) drawLmShape(sh);
+      if (r.anim) for (const a of r.anim) {
+        if (a.t !== 'fountain') continue;
+        const k = ((S.t + Math.abs(a.x || 0) * 0.01) * 0.5) % 1;
+        ctx.lineWidth = 0.34;
+        ctx.strokeStyle = 'rgba(228,246,255,' + (0.65 * (1 - k)).toFixed(2) + ')';
+        ctx.beginPath(); ctx.arc(a.x, a.y, a.r * (0.25 + 0.7 * k), 0, Math.PI * 2); ctx.stroke();
+        const k2 = (k + 0.5) % 1;
+        ctx.strokeStyle = 'rgba(228,246,255,' + (0.5 * (1 - k2)).toFixed(2) + ')';
+        ctx.beginPath(); ctx.arc(a.x, a.y, a.r * (0.2 + 0.55 * k2), 0, Math.PI * 2); ctx.stroke();
+      }
+    }
+    ctx.lineCap = 'butt';
+  }
+
+  /* Weit entfernte Wahrzeichen (Semperoper, Frauenkirche, Grosser Garten ...)
+     liegen ausserhalb des Bildes. Ein goldener Zeiger am Bildrand zeigt in
+     Blickrichtung darauf, mit Name und Abstand. Als DOM-Element, weil Text
+     auf der 192x108-Leinwand nicht lesbar waere. */
+  let edgeLast = '';
+  function updateLandmarkEdge(cam, Z, fa) {
+    const el = $('lmEdge');
+    if (!el) return;
+    if (!S.started || S.finished || S.paused || !landmarksNear.length) {
+      if (edgeLast) { el.classList.remove('on'); edgeLast = ''; }
+      return;
+    }
+    const a = S.camAng + Math.PI / 2;
+    const ca = Math.cos(a), sa = Math.sin(a);
+    const cx = W / 2, cy = fa.cy;
+    const hw = W / 2 - 6, hh = Math.max(8, fa.h / 2 - 8);
+    let best = null;
+    for (const lm of landmarksNear) {
+      const ds = lm.s - S.s, range = lm.ref.far ? 470 : 320;
+      if (ds < -25 || ds > range || S.spotted.has(lm.ref.id)) continue;
+      const dx = lm.ref.x - cam.x, dy = lm.ref.y - cam.y;
+      const sx = (dx * ca + dy * sa) * Z, sy = (-dx * sa + dy * ca) * Z;
+      if (Math.abs(sx) < hw && Math.abs(sy) < hh) continue;
+      best = { lm, sx, sy };
+      break;
+    }
+    if (!best) { if (edgeLast) { el.classList.remove('on'); edgeLast = ''; } return; }
+    const { lm, sx, sy } = best;
+    const t = Math.min(Math.abs(sx) > 0.01 ? hw / Math.abs(sx) : 99,
+                       Math.abs(sy) > 0.01 ? hh / Math.abs(sy) : 99);
+    const px = Math.max(8, Math.min(W - 8, cx + sx * t));
+    const py = Math.max(fa.top + 7, Math.min(fa.bot - 7, cy + sy * t));
+    const side = px < cx - hw * 0.45 ? 'l' : px > cx + hw * 0.45 ? 'r' : 'c';
+    const label = (lm.ref.short || lm.ref.name) + ' · ' +
+      Math.max(10, Math.round(lm.d / 10) * 10) + ' m';
+    const key = side + '|' + label;
+    if (key !== edgeLast) {
+      edgeLast = key;
+      el.dataset.side = side;
+      $('lmEdgeTxt').textContent = label;
+    }
+    el.style.left = (px / W * 100).toFixed(2) + '%';
+    el.style.top = (py / H * 100).toFixed(2) + '%';
+    el.classList.add('on');
+  }
+
+  /* Kleine braune Hinweistafeln am Gleis: Pfeil in die Richtung, in der das
+     Wahrzeichen liegt, dazu sein Name. */
+  function drawLandmarkSigns(x0, y0, x1, y1) {
+    for (const lm of landmarksNear) {
+      if (lm.ref.bridge || lm.d > 280) continue;
+      const ss = lm.s - 17;
+      if (ss < S.s - 34 || ss > S.s + 150) continue;
+      const side = lm.side < 0 ? -1 : 1;
+      const short = lm.ref.short || lm.ref.name;
+      ctx.save();
+      ctx.font = '700 0.82px ui-monospace, Menlo, Consolas, monospace';
+      const full = ctx.measureText(short).width;
+      const tw = Math.min(5.4, full);
+      const w = tw + 2.5, h = 1.9;
+      /* Rechte Kante bleibt ausserhalb des Gleisbetts, damit die Tafel
+         nicht ueber die Schienen ragt. */
+      const p = offsetPoint(ss, -(TRACK_OFF + 2.4 + w / 2));
+      if (p.x < x0 || p.x > x1 || p.y < y0 || p.y > y1) { ctx.restore(); continue; }
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.ang + Math.PI / 2);
+      ctx.fillStyle = 'rgba(0,0,0,.28)';
+      ctx.fillRect(-w / 2 + 0.3, -h / 2 + 0.35, w, h);
+      ctx.fillStyle = '#5d3c1f';
+      ctx.fillRect(-w / 2, -h / 2, w, h);
+      ctx.strokeStyle = '#f2e7cf';
+      ctx.lineWidth = 0.18;
+      ctx.strokeRect(-w / 2, -h / 2, w, h);
+      const ax = side < 0 ? -w / 2 + 1.25 : w / 2 - 1.25;
+      ctx.fillStyle = '#ffd24a';
+      ctx.beginPath();
+      ctx.moveTo(ax + side * 0.72, 0);
+      ctx.lineTo(ax - side * 0.26, -0.62);
+      ctx.lineTo(ax - side * 0.26, 0.62);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#fff6e2';
+      ctx.textAlign = side < 0 ? 'left' : 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(short, side < 0 ? -w / 2 + 2.0 : w / 2 - 2.0, 0.08, tw);
+      ctx.restore();
+    }
+  }
+
+  /* Strassenlaternen: bei Tag nur die Pfosten, bei Nacht das Licht. */
+  function drawStreetFurniture(cam, Z) {
+    const rad = Math.hypot(W, H) / (2 * Z) + 7;
+    for (const l of streetLamps) {
+      if (Math.abs(l.x - cam.x) > rad || Math.abs(l.y - cam.y) > rad) continue;
+      ctx.fillStyle = '#2b3239';
+      ctx.fillRect(l.x - 0.2, l.y - 0.2, 0.4, 0.4);
+      ctx.fillStyle = '#efe2ad';
+      ctx.fillRect(l.x - 0.42, l.y - 0.42, 0.84, 0.84);
+    }
+  }
+
+  function drawBeacon(x, y) {
+    const on = Math.sin(S.t * 5.2) > 0;
+    ctx.fillStyle = '#3a2c12';
+    ctx.fillRect(x - 0.55, y - 0.55, 1.1, 1.1);
+    if (on) {
+      ctx.fillStyle = 'rgba(255,196,60,.24)';
+      ctx.beginPath(); ctx.arc(x, y, 2.3, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ffd34d';
+    } else ctx.fillStyle = '#8a6418';
+    ctx.fillRect(x - 0.34, y - 0.34, 0.68, 0.68);
+  }
+
+  /* ---------------------------------------------------- Licht bei Nacht */
+  const GLOW = {};
+  function hexA(hex, a) {
+    let h = String(hex).replace('#', '');
+    if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+    const n = parseInt(h, 16);
+    return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')';
+  }
+  function glowSprite(col) {
+    if (GLOW[col]) return GLOW[col];
+    const c = document.createElement('canvas');
+    c.width = 48; c.height = 48;
+    const g = c.getContext('2d');
+    const gr = g.createRadialGradient(24, 24, 0, 24, 24, 24);
+    gr.addColorStop(0, hexA(col, 0.95));
+    gr.addColorStop(0.28, hexA(col, 0.42));
+    gr.addColorStop(1, hexA(col, 0));
+    g.fillStyle = gr;
+    g.fillRect(0, 0, 48, 48);
+    GLOW[col] = c;
+    return c;
+  }
+  function glowAt(x, y, r, col, a, sx, sy, rot) {
+    const img = glowSprite(col);
+    ctx.globalAlpha = a;
+    if (sx) {
+      ctx.save();
+      ctx.translate(x, y);
+      if (rot) ctx.rotate(rot);
+      ctx.drawImage(img, -sx * 0.22, -sy / 2, sx, sy);
+      ctx.restore();
+    } else ctx.drawImage(img, x - r, y - r, r * 2, r * 2);
+    ctx.globalAlpha = 1;
+  }
+
+  /* Additive Lichtschicht nach der Nachtabdunklung: Laternen, Fenster,
+     Scheinwerfer, Signale, Weichenlaternen und angestrahlte Wahrzeichen. */
+  function drawNightLights(cam, Z, fa, near, x0, y0, x1, y1) {
+    ctx.save();
+    ctx.translate(W / 2, fa.cy);
+    ctx.rotate(-S.camAng - Math.PI / 2);
+    ctx.scale(Z, Z);
+    ctx.translate(-cam.x, -cam.y);
+    ctx.globalCompositeOperation = 'lighter';
+    const inView = (x, y, pad) => x > x0 - pad && x < x1 + pad && y > y0 - pad && y < y1 + pad;
+
+    for (const l of streetLamps) {
+      if (!inView(l.x, l.y, 9)) continue;
+      glowAt(l.x, l.y, 6.2, '#ffd27a', 0.34);
+      glowAt(l.x, l.y, 1.2, '#fff2c8', 0.85);
+    }
+    for (const it of near) if (it.k === 'b' && it.win) {
+      for (const w of it.win) {
+        if (!inView(w[0], w[1], 4)) continue;
+        ctx.fillStyle = w[2] ? '#ffd88a' : '#ffedc2';
+        ctx.globalAlpha = 0.85;
+        ctx.fillRect(w[0] - 0.45, w[1] - 0.45, 0.9, 0.9);
+        ctx.globalAlpha = 1;
+        glowAt(w[0], w[1], 2.4, '#ffcf7a', 0.38);
+      }
+    }
+    for (const st of stops) {
+      if (st.skip || st.s < S.s - 170 || st.s > S.s + 190) continue;
+      const p = offsetPoint(st.s + 5, TRACK_OFF + 4.6);
+      if (inView(p.x, p.y, 8)) { glowAt(p.x, p.y, 6.4, '#ffd99a', 0.32); glowAt(p.x, p.y, 1.1, '#fff5d6', 0.9); }
+      const a = offsetPoint(st.s - 9, TRACK_OFF + 5.3);
+      if (inView(a.x, a.y, 6)) glowAt(a.x, a.y, 3.4, '#cfe6ff', 0.26);
+    }
+    const kS = Math.max(1, Math.min(2.4, 22 / (4.6 * Z)));
+    for (const g of signals) {
+      if (g.s < S.s - 170 || g.s > S.s + 280) continue;
+      const p = offsetPoint(g.s, TRACK_OFF + 2.55 + 2.3 * kS);
+      const asp = signalAspect(g);
+      if (asp !== 'halt') glowAt(p.x, p.y, 4.4 * kS, '#fff4d0', 0.44);
+      else glowAt(p.x, p.y, 3.4 * kS, '#ffe2b0', 0.24);
+    }
+    for (const cr of crossings) {
+      if (cr.sMax < S.s - 170 || cr.sMin > S.s + 200) continue;
+      const col = carGreen(cr) ? '#36e06a' : '#ff3b30';
+      for (const arm of cr.roads) for (const dir of [-1, 1]) {
+        const e = armEntry(arm, dir, XC.carMaxLen, XC.carMaxWid);
+        const dFront = Math.max(0.8, Math.min(arm.road.len - 0.8, e.dIn + dir * (XC.carMaxLen / 2 - XC.stopPad)));
+        const dSig = Math.max(0.5, Math.min(arm.road.len - 0.5, dFront - dir * 0.6));
+        const ps = streetPoint(arm.road, dSig);
+        const r = rightOf(ps.ang);
+        const lat = dir * (XC.laneOff + 1.8);
+        const sx = ps.x + r[0] * lat, sy = ps.y + r[1] * lat;
+        if (inView(sx, sy, 5)) glowAt(sx, sy, 3.2, col, 0.5);
+      }
+    }
+    for (const sw of switches) {
+      if (sw.s < S.s - 100 || sw.s > S.s + 330) continue;
+      const lp = offsetPoint(sw.s - 1.5, TRACK_OFF + 2.4);
+      glowAt(lp.x, lp.y, 2.7, sw.set === sw.req ? '#4ef07a' : '#ff4b3a', 0.5);
+    }
+    const bl = 0.2 + 0.5 * Math.max(0, Math.sin(S.t * 5.2));
+    for (const si of sites) if (si.s1 > S.s - 140 && si.s0 < S.s + 200) {
+      if (si.kind === 'bau') {
+        for (let s = si.s0 + 2; s < si.s1; s += 18) {
+          const p = offsetPoint(s, 3.6);
+          if (inView(p.x, p.y, 5)) glowAt(p.x, p.y, 2.5, '#ffb233', bl);
+        }
+      } else {
+        const p = offsetPoint(si.s0 - 8, TRACK_OFF + 2.2);
+        if (inView(p.x, p.y, 5)) glowAt(p.x, p.y, 2.2, '#ffb233', bl * 0.8);
+      }
+    }
+    for (const nz of narrows) if (nz.kind === 'bau' && nz.s1 > S.s - 170 && nz.s0 < S.s + 170) {
+      for (let s = nz.s0 + 2; s < nz.s1; s += 18) {
+        const p = offsetPoint(s, 3.3);
+        if (inView(p.x, p.y, 5)) glowAt(p.x, p.y, 2.5, '#ffb233', bl);
+      }
+    }
+    for (const lm of landmarksNear) {
+      const r = lm.ref;
+      if (!r.lights) continue;
+      const b = r.bb;
+      if (b && (b[2] < x0 - 14 || b[0] > x1 + 14 || b[3] < y0 - 14 || b[1] > y1 + 14)) continue;
+      for (const q of r.lights) glowAt(q[0], q[1], q[2], q[3], q[2] >= 10 ? 0.42 : 0.28);
+    }
+    const headGlow = (s, dir) => {
+      const nf = narrowFactor(s);
+      const fp = offsetPoint(s, dir > 0 ? TRACK_OFF * nf : -TRACK_OFF * nf);
+      if (!inView(fp.x, fp.y, 30)) return;
+      const ang = sample(s).ang + (dir > 0 ? 0 : Math.PI);
+      glowAt(fp.x, fp.y, 2.2, '#fff6dc', 0.9);
+      glowAt(fp.x, fp.y, 11, '#ffe9b8', 0.22, 18, 10, ang);
+    };
+    for (const o of oncoming) {
+      if (o.s + o.len < S.s - 200 || o.s > S.s + 200) continue;
+      headGlow(o.s, -1);
+      const rp = offsetPoint(o.s + o.len, -TRACK_OFF * narrowFactor(o.s + o.len));
+      if (inView(rp.x, rp.y, 6)) glowAt(rp.x, rp.y, 2.4, '#ff4636', 0.5);
+    }
+    for (const a of ai) {
+      if (a.s < S.s - 200 || a.s - a.len > S.s + 200) continue;
+      headGlow(a.s, 1);
+      const rp = offsetPoint(a.s - a.len, TRACK_OFF * narrowFactor(a.s - a.len));
+      if (inView(rp.x, rp.y, 6)) glowAt(rp.x, rp.y, 2.2, '#ff4636', 0.4);
+    }
+    headGlow(S.s, 1);
+    {
+      const rs = S.s - tlen();
+      const rp = offsetPoint(rs, TRACK_OFF * narrowFactor(rs));
+      if (inView(rp.x, rp.y, 6)) glowAt(rp.x, rp.y, 2.4, '#ff4636', 0.45);
+    }
+    for (const c of streetCars) {
+      const p = streetPoint(c.path, c.d);
+      const lane = c.dir > 0 ? 1 : -1;
+      const cx = p.x - Math.sin(p.ang) * XC.laneOff * lane;
+      const cy = p.y + Math.cos(p.ang) * XC.laneOff * lane;
+      if (!inView(cx, cy, 14)) continue;
+      const ta = c.dir > 0 ? p.ang : p.ang + Math.PI;
+      const fx = Math.cos(p.ang) * c.dir * c.len * 0.42, fy = Math.sin(p.ang) * c.dir * c.len * 0.42;
+      glowAt(cx + fx, cy + fy, 3.4, '#fff2cc', 0.26, 9, 4.2, ta);
+      glowAt(cx - fx, cy - fy, 1.9, '#ff4030', 0.38);
+    }
+    for (const c of crossers) {
+      if (c.kind !== 'car' || Math.abs(c.s - S.s) > 130) continue;
+      const p = offsetPoint(c.s, c.off);
+      if (!inView(p.x, p.y, 12)) continue;
+      const ang = p.ang + Math.PI / 2 * c.dir;
+      glowAt(p.x + Math.cos(ang) * 2.2, p.y + Math.sin(ang) * 2.2, 2.4, '#fff2cc', 0.3, 6, 3.2, ang);
+      glowAt(p.x - Math.cos(ang) * 2.2, p.y - Math.sin(ang) * 2.2, 1.6, '#ff4030', 0.36);
+    }
+    ctx.restore();
+  }
+
   function drawMinimap(fa) {
     if (!bounds || !mapPts.length) return;
     const w = 42, h = 14, x = 4, y = fa.top + 2;
@@ -1212,6 +2236,13 @@
     ctx.strokeStyle = lineCol;
     ctx.lineWidth = 0.9;
     ctx.stroke();
+    for (const lm of landmarksNear) {
+      const q = sample(Math.max(0, Math.min(total, lm.s)));
+      const px = ox + (q.x - bounds.x0) * k, py = oy + (q.y - bounds.y0) * k;
+      const on = S.spotted && S.spotted.has(lm.ref.id);
+      ctx.fillStyle = on ? '#ffd24a' : 'rgba(255,210,74,.42)';
+      ctx.fillRect(px - 0.9, py - 0.9, 1.8, 1.8);
+    }
     const pp = sample(S.s);
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(ox + (pp.x - bounds.x0) * k - 1, oy + (pp.y - bounds.y0) * k - 1, 2, 2);
@@ -1256,6 +2287,49 @@
     if (ac.state === 'suspended') ac.resume();
     return ac;
   }
+
+  /* Fahrgeräusch: tiefes Brummen, das mit Tempo und Fahrstufe steigt.
+     Wird erst mit der ersten Eingabe gestartet (Autoplay-Sperre der Browser). */
+  let eng = null;
+  function engineNode() {
+    if (eng) return eng;
+    const c = audioCtx();
+    if (!c) return null;
+    const o1 = c.createOscillator();
+    const o2 = c.createOscillator();
+    const filt = c.createBiquadFilter();
+    const g = c.createGain();
+    o1.type = 'sawtooth';
+    o2.type = 'triangle';
+    filt.type = 'lowpass';
+    filt.frequency.value = 260;
+    filt.Q.value = 4;
+    g.gain.value = 0;
+    o1.connect(filt);
+    o2.connect(filt);
+    filt.connect(g);
+    g.connect(acGain);
+    o1.start();
+    o2.start();
+    eng = { o1, o2, filt, g };
+    return eng;
+  }
+  function updateEngine() {
+    if (!SET.sfx || !S.started || S.finished) {
+      if (eng && ac) eng.g.gain.setTargetAtTime(0, ac.currentTime, 0.2);
+      return;
+    }
+    const e = engineNode();
+    if (!e) return;
+    const t = ac.currentTime;
+    const kmh = Math.abs(S.v) * 3.6;
+    const thr = Math.max(0, Math.min(1, LEV.val));
+    const f = 44 + kmh * 2.1 + thr * 22;
+    e.o1.frequency.setTargetAtTime(f, t, 0.12);
+    e.o2.frequency.setTargetAtTime(f * 2.01, t, 0.12);
+    e.filt.frequency.setTargetAtTime(240 + kmh * 14 + thr * 260, t, 0.15);
+    e.g.gain.setTargetAtTime(0.010 + Math.min(0.045, kmh / 70 * 0.045) + thr * 0.018, t, 0.18);
+  }
   function ringBell(vol = 1) {
     const c = audioCtx();
     if (!c) return;
@@ -1282,7 +2356,14 @@
     ringBell(1);
     if (S.tut) S.tut.belled = true;
     if (S.story && S.started) S.story.bells++;
-    clearCrossers();
+    const crossed = clearCrossers();
+    const cars = crossed.cars + clearStreetCars();
+    const walkers = crossed.walkers;
+    if (walkers) S.score += 20 * walkers;
+    const parts = [];
+    if (walkers) parts.push(walkers === 1 ? 'Fußgänger geht zurück' : walkers + ' weichen zurück');
+    if (cars) parts.push(cars === 1 ? 'Auto räumt das Gleis' : cars + ' Autos räumen das Gleis');
+    if (parts.length) toast('Klingel · ' + parts.join(' · ') + (walkers ? ' · +' + 20 * walkers : ''));
     const b = $('btnBell');
     if (b) {
       b.classList.add('ring');
@@ -1353,7 +2434,7 @@
     let x = 0;
     /* Rotphasen an signalisierten Kreuzungen sind im Fahrplan eingeplant */
     for (const c of crossings) if (c.sig && c.s < s) x++;
-    return s / 8.2 + n * 14 + x * 5.4;
+    return s / 8.2 + n * 14 + x * 8.0;
   }
   function planDelta() {
     /* Bezugspunkt ist der Start der aktuellen Fahrt. Bei einer Geschichte
@@ -1448,7 +2529,7 @@
     if (g && g.s - S.s < 280) {
       const a = signalAspect(g);
       const lbl = a === 'halt' ? 'HALT' : a === 'left' ? 'LINKS' : a === 'right' ? 'RECHTS' : 'FAHRT';
-      sigEl.className = 'sig ' + (a === 'halt' ? 'red' : 'green');
+      sigEl.className = 'sig ' + (a === 'halt' ? 'halt' : a === 'left' ? 'left' : a === 'right' ? 'right' : 'free');
       sigEl.textContent = lbl + ' ' + Math.max(0, Math.round(g.s - S.s)) + ' m';
     } else {
       sigEl.className = 'sig off';
@@ -1499,16 +2580,19 @@
     if (crossD < Infinity) $('crossHint').innerHTML = 'KLINGEL <b>' + Math.round(crossD) + ' m</b>';
 
     let carD = Infinity;
-    const me = offsetPoint(S.s, TRACK_OFF);
+    const me = offsetPoint(S.s, tramOff(S.s));
     for (const c of streetCars) {
       if (c.hitCd > 0) continue;
       const p = streetPoint(c.path, c.d);
-      if (Math.hypot(p.x - me.x, p.y - me.y) > 80) continue;
-      const tp = trackNear(p.x, p.y, S.s, 90);
+      const lane = c.dir > 0 ? 1 : -1;
+      const cx = p.x - Math.sin(p.ang) * XC.laneOff * lane;
+      const cy = p.y + Math.cos(p.ang) * XC.laneOff * lane;
+      if (Math.hypot(cx - me.x, cy - me.y) > 80) continue;
+      const tp = trackNearRail(cx, cy, S.s, 90);
       if (!tp) continue;
       const dAng = p.ang - tp.ang;
       const hw = Math.abs(c.len / 2 * Math.sin(dAng)) + Math.abs(c.wid / 2 * Math.cos(dAng));
-      if (Math.abs(tp.off - TRACK_OFF) > 1.325 + hw) continue;
+      if (Math.abs(tp.off - tramOff(tp.s)) > TRAM_W / 2 + hw) continue;
       const gap = tp.s - S.s;
       if (gap > 2 && gap < 70 && gap < carD) carD = gap;
     }
@@ -1519,8 +2603,8 @@
     $('btnVoice').classList.toggle('on', SET.voice);
 
     $('motChip').textContent = (S.motCut ? 'MOT ! ' : 'MOT ') + Math.round(S.mot) + '°';
-    $('motChip').className = 'chip ' + (S.motCut || S.mot > 100 ? 'bad' : S.mot > 92 ? 'warn' : 'ok');
-    $('lever').classList.toggle('hot', S.mot > 92 || S.motCut);
+    $('motChip').className = 'chip ' + (S.motCut || S.mot > 100 ? 'bad' : S.mot > 94 ? 'warn' : 'ok');
+    $('lever').classList.toggle('hot', S.mot > 94 || S.motCut);
 
     const nz = narrows.find(n => S.s > n.s0 - 230 && S.s < n.s1 + 40) || null;
     const nzChip = $('singleChip');
@@ -2005,6 +3089,7 @@
     for (const inc of incidents) inc.done = inc.s < S.s + 10;
     S.inc = null;
     S.decide = null;
+    resetLandmarks();
     S.camAng = sample(Math.max(0, S.s - tlen() / 2)).ang;
     S.planBase = planAt(S.s);
     S.story = {
@@ -2219,6 +3304,7 @@
     }
     for (const inc of incidents) inc.done = false;
     for (const g of signals) { g.prio = false; g.prioT = 0; }
+    resetLandmarks();
     ctxHide();
     $('end').classList.add('hidden');
     $('tut').classList.add('hidden');
@@ -2441,19 +3527,18 @@
     if (S.crossT <= 0 && S.started && !S.finished) {
       S.crossT = 7 + Math.random() * 7;
       {
-        /* Fussgaenger und Autos queren nur an ampelgesicherten Kreuzungen
-           (c.sig), in ihrer eigenen Gruenphase und mit mehr als 3 s Rest; dort
-           hat die Bahn eine Haltlinie vor der Kreuzung. Unbesicherte
-           Nebenkreuzungen bekommen keinen Querverkehr. */
+        /* Fussgaenger und Autos queren nur an grossen Kreuzungen (c.sig)
+           in ihrer eigenen Gruenphase, wenn keine Bahn in Reichweite ist.
+           Naht die Bahn, verlaengert sich die Raeumzeit, bis alle durch sind. */
         const cand = crossings.filter(c => c.sig &&
-          c.s > S.s + Math.max(6, S.v * 3.5) && c.s < S.s + 120 &&
-          crossPhase(c) === 'cross' && crossRemaining(c) > 3).sort((a, b) => a.s - b.s);
+          c.s > S.s + Math.max(8, S.v * 4) && c.s < S.s + 140 &&
+          crossPhase(c) === 'cross' && !c.tramReq).sort((a, b) => a.s - b.s);
         if (cand.length) {
           const cs = cand[0].s;
           const dir = Math.random() < 0.5 ? -1 : 1;
           const kind = Math.random() < 0.55 ? 'car' : Math.random() < 0.55 ? 'bike' : 'person';
           crossers.push({
-            s: cs, off: -13 * dir, dir,
+            s: cs, cross: cand[0], off: -13 * dir, dir,
             sp: kind === 'car' ? 4.5 + Math.random() * 3 : 1.7 + Math.random() * 1.4,
             kind, color: ['#c8453a', '#3f6fb0', '#d8d8d8', '#4a8a4f'][Math.floor(Math.random() * 4)],
             warned: false, cleared: false, yield: false, seed: Math.random() * 6.28,
@@ -2472,7 +3557,7 @@
       }
       const hw = c.kind === 'car' ? 2.3 : c.kind === 'bike' ? 0.95 : 0.4;
       const body = c.s > S.s - tlen() - 1 && c.s < S.s + 1;
-      if (!c.yield && body && Math.abs(c.off - TRACK_OFF) < 1.325 + hw && S.v > 1.5) {
+      if (!c.yield && body && Math.abs(c.off - tramOff(c.s)) < TRAM_W / 2 + hw && S.v > 1.5) {
         if (S.story) S.story.hits++;
         S.score -= 120;
         S.mood = Math.max(0, S.mood - 18);
@@ -2484,19 +3569,63 @@
     }
     crossers = crossers.filter(c => Math.abs(c.off) < 14);
   }
+  /* Klingel: Fussgaenger und Radfahrer treten zurueck, Autos fahren zuegig
+     ueber die Kreuzung. Liefert die Zahl der Reagierenden fuer die Meldung. */
   function clearCrossers() {
-    if (!S.started) return;
-    let n = 0;
+    if (!S.started) return { walkers: 0, cars: 0 };
+    let walkers = 0, cars = 0;
     for (const c of crossers) {
-      if (c.cleared || c.kind === 'car') continue;
+      if (c.cleared) continue;
       if (Math.abs(c.s - S.s) > 135 || Math.abs(c.off) > 13) continue;
-      c.cleared = true; c.yield = true;
+      c.cleared = true;
+      if (c.kind === 'car') { c.sp *= 1.8; c.warned = false; cars++; continue; }
+      c.yield = true;
+      walkers++;
+    }
+    return { walkers, cars };
+  }
+  /* Klingel schickt auch den fliessenden Strassenverkehr vom Gleis: Autos im
+     Gleisbereich beschleunigen ueber die Kreuzung, statt vor der Haltlinie zu
+     stehen und den Zug einzusperren. */
+  /* Koerper des Autos gegen beide Gleise pruefen: Ecken, Kantenmitten und
+     Mitte. So zaehlt auch eine schraege Front, nicht nur der Schwerpunkt. */
+  function carOnRails(car) {
+    const p = streetPoint(car.path, car.d);
+    const lane = car.dir > 0 ? 1 : -1;
+    const ox = p.x - Math.sin(p.ang) * XC.laneOff * lane;
+    const oy = p.y + Math.cos(p.ang) * XC.laneOff * lane;
+    const ca = Math.cos(p.ang), sa = Math.sin(p.ang);
+    const ax = ca * car.len / 2, ay = sa * car.len / 2;
+    const bx = -sa * car.wid / 2, by = ca * car.wid / 2;
+    const probes = [{ x: ox, y: oy }];
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+      probes.push({ x: ox + ax * sx + bx * sy, y: oy + ay * sx + by * sy });
+    }
+    for (const [sx, sy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      probes.push({ x: ox + ax * sx + bx * sy, y: oy + ay * sx + by * sy });
+    }
+    for (const q of probes) {
+      const tp = trackNearRail(q.x, q.y, S.s, 140);
+      if (!tp) continue;
+      if (tp.s < S.s - tlen() - 12 || tp.s > S.s + 90) continue;
+      if (Math.abs(tp.off - tramOff(tp.s)) < TRAM_W / 2 + 0.25) return true;
+    }
+    return false;
+  }
+  function clearStreetCars() {
+    if (!S.started) return 0;
+    const me = offsetPoint(S.s, tramOff(S.s));
+    let n = 0;
+    for (const c of streetCars) {
+      const p = streetPoint(c.path, c.d);
+      if (Math.hypot(p.x - me.x, p.y - me.y) > 140) continue;
+      if (!carOnRails(c)) continue;
+      c.evade = 3.2;
+      c.warned = false;
+      c.blockT = 0;
       n++;
     }
-    if (n) {
-      S.score += 20 * n;
-      toast('Klingel · ' + (n === 1 ? 'Fußgänger geht zurück' : n + ' weichen zurück') + ' · +' + 20 * n);
-    }
+    return n;
   }
 
   function update(dt) {
@@ -2514,6 +3643,7 @@
     if (S.carHitT > 0) S.carHitT -= dt;
 
     updateCrossers(dt);
+    updateLandmarks();
 
     if (S.shunt) {
       updateShunt(dt);
@@ -2542,14 +3672,17 @@
     S.motMax = Math.max(S.motMax, S.mot);
     if (S.motCut) {
       thr = 0;
-      S.mot -= dt * 3.4;
-      if (S.mot <= 82) {
+      S.mot -= dt * 2.8;
+      if (S.mot <= 84) {
         S.motCut = false;
         toast('Motor abgekühlt · Leistung frei');
         showMsg('Fahrmotor wieder kühl. Mit Fahrstufe 2 oder 3 weiterfahren.', 'good');
       }
     } else {
-      const heat = thr > 0.6 ? Math.pow((thr - 0.6) / 0.4, 1.6) * 1.8 : -1.1;
+      /* Erst ab 65 % Leistung heizt der Motor, Vollgas mit rund 1,2 °C/s.
+         Bei 50 % und im Rollen kühlt er mit 0,7 °C/s – Vollgas ist damit
+         eine Frage von Minuten, nicht von Sekunden. */
+      const heat = thr > 0.65 ? Math.pow((thr - 0.65) / 0.35, 1.5) * 1.2 : -0.7;
       S.mot += heat * dt * (SET.double ? 1.15 : 1);
       if (S.mot >= 102) {
         S.motCut = true; S.motTrips++;
@@ -2558,13 +3691,13 @@
         toast('Thermoschutz · Motor abgeschaltet −60');
         showMsg('Fahrmotor überhitzt! Zwangsbremsung – abkühlen lassen.', 'bad');
         say('Motor überhitzt. Thermoschutz hat abgeschaltet.');
-      } else if (S.mot > 92 && S.motWarnT <= 0) {
+      } else if (S.mot > 94 && S.motWarnT <= 0) {
         S.motWarnT = 9;
         toast('Motor heiß · Leistung gedrosselt');
       }
     }
     S.mot = Math.min(112, Math.max(ambientTemp(), S.mot));
-    const derate = S.mot > 100 ? 0.4 : S.mot > 92 ? 0.62 : S.mot > 84 ? 0.85 : 1;
+    const derate = S.mot > 100 ? 0.45 : S.mot > 94 ? 0.7 : 1;
 
     let a = 0;
     if (thr > 0) {
@@ -2633,6 +3766,9 @@
 
     /* Vorrangschaltung */
     for (const g of signals) {
+      /* An Kreuzungen entscheidet die Ampelphase; die "A"-Platte ist eine
+         Anforderung, kein Freifahrtschein. */
+      if (g.kind === 'cross') continue;
       if (!g.prio && g.s > S.s && g.s - S.s < 150 && S.v > 6) {
         g.prioT += dt;
         if (g.prioT > 1.2) g.prio = true;
@@ -2767,11 +3903,13 @@
     CAREER.best[S.lineId] = Math.max(CAREER.best[S.lineId] || 0, S.score);
     saveCareer();
     const lvl = level();
+    const lmFound = landmarksNear.filter(x => S.spotted && S.spotted.has(x.ref.id)).length;
+    const lmTxt = landmarksNear.length ? ` · Wahrzeichen ${lmFound}/${landmarksNear.length}` : '';
     $('endText').textContent =
       `${served} von ${stops.length} Halten · ${S.pax} Fahrgäste · ` +
       `${fmtTime(S.t)} · ` +
       `${planTxt(d)} · Motor max ${Math.round(S.motMax)}° · Stimmung ${Math.round(S.mood)} · ${S.score} Punkte ` +
-      `(Pünktlichkeit +${punct}, Stimmung +${moodBonus}) · Karriere: ${lvl}`;
+      `(Pünktlichkeit +${punct}, Stimmung +${moodBonus})${lmTxt} · Karriere: ${lvl}`;
     $('end').classList.remove('hidden');
   }
 
@@ -2955,6 +4093,7 @@
     else if (k === 'Escape') {
       if (!$('storyIntro').classList.contains('hidden')) $('btnIntroBack').click();
       else if (!$('storyMenu').classList.contains('hidden')) $('storyMenu').classList.add('hidden');
+      else if (!$('stats').classList.contains('hidden')) $('stats').classList.add('hidden');
       else if (!$('ctx').classList.contains('hidden')) ctxHide();
     }
   });
@@ -2989,12 +4128,15 @@
       S.lineId = String(id);
       clearWorld();
       buildPath(meta.chain);
+      buildLandmarkLine();
       buildWorld();
       buildTracks();
       indexItems();
       buildStreetTraffic();
       buildCrossings();
       buildSignals();
+      seedStreetCars();
+      buildAmbient();
       const vi = VEHICLES.findIndex(v => v.name === meta.vehicle);
       S.veh = vi >= 0 ? vi : 1;
       reset();
@@ -3040,6 +4182,7 @@
     { key: 'double', label: 'Zug', opts: [[false, 'SOLO'], [true, 'DOPPEL']] },
     { key: 'cam', label: 'Kamera', opts: [[0, 'VERFOLG'], [1, 'FÜHRERSTAND'], [2, 'MITFAHRER'], [3, 'VOGEL']] },
     { key: 'voice', label: 'Ansagen', opts: [[false, 'AUS'], [true, 'AN']] },
+    { key: 'sfx', label: 'Geräusch', opts: [[true, 'AN'], [false, 'AUS']] },
   ];
 
   function buildSettings() {
@@ -3078,6 +4221,75 @@
       (CAREER.points >= 3000 ? ' · Tatra freigeschaltet' : ` · Tatra ab 3000 Punkten`);
     paintStoryHint();
   }
+  /* ------------------------------------------- Statistik und Fortschritt */
+  function paintVer() {
+    const el = $('ver');
+    if (el) {
+      el.textContent = 'Version ' + BUILD + ' · Gleisdaten © OpenStreetMap-Mitwirkende (ODbL)';
+    }
+  }
+
+  function openStats() {
+    const lv = level();
+    $('statsTop').textContent =
+      `Level ${lv} · ${CAREER.points} Punkte · ${CAREER.trips} ${CAREER.trips === 1 ? 'Fahrt' : 'Fahrten'}` +
+      (CAREER.points >= 3000 ? ' · Tatra freigeschaltet' : ' · Tatra ab 3000 Punkten');
+    const grid = $('statsLines');
+    grid.innerHTML = '';
+    const ids = Object.keys(LINES || {}).sort((a, b) => +a - +b);
+    for (const id of ids) {
+      const row = document.createElement('div');
+      const best = CAREER.best[id];
+      if (!best) row.className = 'none';
+      const name = document.createElement('span');
+      name.textContent = 'Linie ' + id;
+      const val = document.createElement('b');
+      val.textContent = best ? String(best) : '—';
+      row.appendChild(name);
+      row.appendChild(val);
+      grid.appendChild(row);
+    }
+    const done = STORY.filter(c => STORY_SAVE.done[c.id]);
+    const next = STORY.find(c => !STORY_SAVE.done[c.id]);
+    const pts = done.reduce((n, c) => n + (STORY_SAVE.best[c.id] || 0), 0);
+    $('statsStory').textContent = 'Geschichte: ' + done.length + '/' + STORY.length + ' Schichten' +
+      (pts ? ' · ' + pts + ' Punkte' : '') +
+      (next ? ' · nächste: Schicht ' + (STORY.indexOf(next) + 1) : ' · alle geschafft');
+    $('stats').classList.remove('hidden');
+  }
+
+  /* Zwei Klicks, damit niemand Karriere und Geschichte versehentlich verliert. */
+  let wipeArmed = 0;
+  function wipeProgress() {
+    const b = $('btnWipe');
+    if (!b) return;
+    if (!wipeArmed) {
+      b.classList.add('armed');
+      b.textContent = 'WIRKLICH LÖSCHEN? KLICK NOCHMAL';
+      wipeArmed = setTimeout(() => {
+        wipeArmed = 0;
+        b.classList.remove('armed');
+        b.textContent = 'FORTSCHRITT LÖSCHEN';
+      }, 5000);
+      return;
+    }
+    clearTimeout(wipeArmed);
+    wipeArmed = 0;
+    CAREER = { points: 0, trips: 0, best: {} };
+    STORY_SAVE = { done: {}, best: {} };
+    try {
+      localStorage.removeItem('tramdd.career');
+      localStorage.removeItem('tramdd.story');
+    } catch (e) {}
+    S.veh = 0;
+    $('btnVeh').textContent = VEHICLES[S.veh].name;
+    b.classList.remove('armed');
+    b.textContent = 'FORTSCHRITT GELÖSCHT';
+    setTimeout(() => { b.textContent = 'FORTSCHRITT LÖSCHEN'; }, 2400);
+    buildSettings();
+    updateHud();
+  }
+
   function paintSettings() {
     for (const b of $('setRows').querySelectorAll('button')) {
       const k = b.dataset.k;
@@ -3131,6 +4343,9 @@
       if (SET.voice) say('Abfahrt.');
     });
     $('btnPause').addEventListener('click', togglePause);
+    $('btnStats').addEventListener('click', openStats);
+    $('btnStatsBack').addEventListener('click', () => $('stats').classList.add('hidden'));
+    $('btnWipe').addEventListener('click', wipeProgress);
     $('btnVeh').addEventListener('click', () => setVehicle(S.veh + 1));
     $('btnDoor').addEventListener('click', (e) => { e.preventDefault(); toggleDoors(); });
     $('btnAgain').addEventListener('click', reset);
@@ -3168,6 +4383,12 @@
     lever.addEventListener('pointerup', (e) => { drag = false; try { lever.releasePointerCapture(e.pointerId); } catch (_) {} });
     lever.addEventListener('pointercancel', () => { drag = false; });
 
+    /* Der AudioContext darf nur aus einer echten Eingabe heraus starten,
+       sonst bleibt das Fahrgeräusch stumm (Autoplay-Sperre). */
+    const unlockAudio = () => { if (SET.sfx || SET.voice) audioCtx(); };
+    addEventListener('pointerdown', unlockAudio, { once: true });
+    addEventListener('keydown', unlockAudio, { once: true });
+
     cv.addEventListener('wheel', (e) => {
       e.preventDefault();
       S.zoom = Math.max(1.2, Math.min(9, S.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1)));
@@ -3188,8 +4409,11 @@
     last = ts;
     updateOncoming(dt);
     updateAi(dt);
+    updateCrossings(dt);
     updateStreetTraffic(dt);
     update(dt);
+    updateEngine();
+    updateLmkCard(dt);
     if (line) { followCam(dt); drawWorld(); }
     if (--hudTick <= 0) { updateHud(); hudTick = 6; }
     if (toastTimer > 0) {
@@ -3206,9 +4430,15 @@
 
   (async () => {
     try {
-      LINES = (await fetchJSON('assets/world/lines.json')).lines;
+      const boot = await Promise.all([
+        fetchJSON('assets/world/lines.json'),
+        fetchJSON('assets/game/landmarks.json').catch(() => ({ landmarks: [] })),
+      ]);
+      LINES = boot[0].lines;
+      landmarks = (boot[1] && boot[1].landmarks) || [];
       buildLineButtons();
       buildSettings();
+      paintVer();
       await setLine('1');
       bind();
       paintLever();
@@ -3225,19 +4455,30 @@
   const _toast0 = toast;
   toast = (t) => { toastLog.push(t); _toast0(t); };
   window.__tram = {
-    S, SET, CAREER, get line() { return line; }, get stops() { return stops; },
+    S, SET, CAREER, audioState: () => (ac ? ac.state : 'none'),
+    get line() { return line; }, get stops() { return stops; },
     get switches() { return switches; }, get signals() { return signals; },
     get narrows() { return narrows; }, get sites() { return sites; }, get crossings() { return crossings; },
     get oncoming() { return oncoming; }, get ai() { return ai; },
     get incidents() { return incidents; }, get crossers() { return crossers; },
     get streetCars() { return streetCars; }, get roadPaths() { return roadPaths; },
-    crossPhase, tramGreen, crossingOccupied, crossRemaining, setLine,
+    get landmarks() { return landmarks; }, get landmarksNear() { return landmarksNear; },
+    get streetLamps() { return streetLamps; }, getSpotted: () => Array.from(S.spotted),
+    crossPhase, tramGreen, carGreen, crossingOccupied, setLine,
+    armEntry, carGap, carStopPlan, carExitClear, carTouchesTram, carOnRails,
+    clearStreetCars, trackNear,
+    stepTraffic: (dt) => updateStreetTraffic(dt),
+    stepCrossings: (dt) => updateCrossings(dt),
+    render: (dt) => { if (line) { followCam(dt == null ? 0.5 : dt); drawWorld(); } },
     get lineStops() { return stops; },
     crossInfo: () => crossings.map((c, i) => ({
-      i, s: +c.s.toFixed(1), major: !!c.major, sig: !!c.sig,
-      phase: crossPhase(c), green: tramGreen(c), occupied: crossingOccupied(c),
-      carsWaiting: streetCars.filter(sc => sc.path === c.road &&
-        Math.abs(sc.d - c.dRoad) < 20).length,
+      i, s: +c.s.toFixed(1), sMin: +c.sMin.toFixed(1), sMax: +c.sMax.toFixed(1),
+      major: !!c.major, sig: !!c.sig, arms: c.roads.length,
+      state: c.state, t: +c.t.toFixed(1), phase: crossPhase(c),
+      green: tramGreen(c), occupied: crossingOccupied(c),
+      carReq: c.carReq || 0, tramReq: !!c.tramReq, tClear: +(c.tClear || 0).toFixed(2),
+      carsWaiting: streetCars.filter(sc => c.roads.some(arm =>
+        arm.road === sc.path && Math.abs(sc.d - arm.dRoad) < 40)).length,
     })),
     get walkers() { return S.walkers; }, get tut() { return S.tut; },
     story: {
@@ -3259,7 +4500,7 @@
       plat: (stopsAt() || {}).plat, ok: carOnPlatform(i, stopsAt()),
     })),
     streetInfo: () => {
-      const me = offsetPoint(S.s, TRACK_OFF);
+      const me = offsetPoint(S.s, tramOff(S.s));
       return streetCars.map(c => { const p = streetPoint(c.path, c.d); return Math.round(Math.hypot(p.x - me.x, p.y - me.y)); });
     },
   };

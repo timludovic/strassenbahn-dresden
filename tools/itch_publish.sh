@@ -12,10 +12,17 @@ if [ "${1:-}" = "--dry-run" ]; then
   exit 0
 fi
 
-KEY="${BUTLER_API_KEY:-${Itch_Api_Key:-}}"
+KEY="${BUTLER_API_KEY:-${Itch_Api_Key:-${Itch:-}}}"
 if [ -z "$KEY" ]; then
-  echo "Kein API-Key gefunden (BUTLER_API_KEY oder Itch_Api_Key)." >&2
+  echo "Kein API-Key gefunden (BUTLER_API_KEY, Itch_Api_Key oder Itch)." >&2
   exit 1
 fi
 
-BUTLER_API_KEY="$KEY" "$HOME/bin/butler" push dist/itch timludovic/tramsim:html5 "$@"
+# butler kommt von https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
+BUTLER="${BUTLER_BIN:-$HOME/bin/butler}"
+if [ ! -x "$BUTLER" ]; then
+  echo "butler nicht gefunden: $BUTLER" >&2
+  exit 1
+fi
+
+BUTLER_API_KEY="$KEY" "$BUTLER" push dist/itch timludovic/tramsim:html5 "$@"

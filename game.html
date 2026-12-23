@@ -5,8 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#05080a">
 <title>Straßenbahn Dresden</title>
-<meta name="build" content="v26">
-<link rel="stylesheet" href="css/game.css">
+<meta name="build" content="v35">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/game.css?v=35">
 </head>
 <body>
 <div id="wrap">
@@ -95,6 +96,13 @@
     <div id="crossHint" class="hidden">KLINGEL <b>40 m</b></div>
     <div id="carHint" class="hidden">AUTO <b>40 m</b></div>
 
+    <div id="lmk" aria-live="polite">
+      <i class="badge"></i>
+      <div class="txt"><b>Wahrzeichen</b><strong id="lmkName"></strong><span id="lmkSub"></span></div>
+      <em id="lmkDir"></em>
+    </div>
+    <div id="lmEdge" aria-hidden="true"><i></i><span id="lmEdgeTxt"></span></div>
+
     <div id="start" class="overlay">
       <div class="card">
         <h1>STRASSENBAHN DRESDEN</h1>
@@ -102,16 +110,29 @@
         <p id="lineInfo" class="info"></p>
         <div class="goRow"><button id="btnStory">GESCHICHTE</button></div>
         <p class="storyHint" id="storyHint">Sechs Schichten – von der ersten Fahrt bis Heiligabend.</p>
-        <div class="goRow"><button id="btnGo">FREIE FAHRT</button><button id="btnTut">FAHRSCHULE</button></div>
+        <div class="goRow"><button id="btnGo">FREIE FAHRT</button><button id="btnTut">FAHRSCHULE</button><button id="btnStats">STATISTIK</button></div>
         <div class="sets" id="setRows"></div>
         <p class="career" id="career"></p>
         <ul class="keys">
           <li>Großer Hebel links: hoch = Strom, runter = Bremse · TÜREN rechts</li>
           <li>Motor nicht überhitzen: 50 % reicht, Vollgas nur kurz</li>
-          <li>Rechts fahren · Ampeln: liegender Balken = Halt, senkrechter = Fahrt · Weiche ◀ ▶</li>
+          <li>Rechts fahren · Ampeln: liegender Balken = Halt, senkrechter = Fahrt, Schräge = Abzweig · Weiche ◀ ▶</li>
           <li>SIFA quittieren (abschaltbar) · SANDEN · Rampe · Fahrschule im Startbild · W1–W4</li>
           <li><kbd>W</kbd>/<kbd>↑</kbd> Gas · <kbd>S</kbd>/<kbd>↓</kbd> Bremse · <kbd>F</kbd> Sifa · <kbd>K</kbd> Klingel · <kbd>G</kbd> Sanden</li>
         </ul>
+        <div class="goRow tiny"><button id="btnWipe">FORTSCHRITT LÖSCHEN</button></div>
+        <p class="ver" id="ver"></p>
+      </div>
+    </div>
+
+    <div id="stats" class="overlay hidden">
+      <div class="card statsCard">
+        <span class="chapNo">Karriere</span>
+        <h1>STATISTIK</h1>
+        <p class="route" id="statsTop"></p>
+        <div class="statsGrid" id="statsLines"></div>
+        <p class="route" id="statsStory"></p>
+        <div class="goRow"><button id="btnStatsBack">ZURÜCK</button></div>
       </div>
     </div>
 
@@ -158,6 +179,6 @@
     </div>
   </div>
 </div>
-<script src="js/game.js"></script>
+<script src="js/game.js?v=35"></script>
 </body>
 </html>

@@ -17,10 +17,22 @@ ZIP = os.path.join(ROOT, "release", "linie-1-itch.zip")
 LINES = ("1", "2", "3", "4", "6", "7", "8", "9", "10", "11", "12", "13")
 FILES = [
     ("game.html", "index.html"),
+    ("favicon.svg", "favicon.svg"),
     ("css/game.css", "css/game.css"),
     ("js/game.js", "js/game.js"),
     ("assets/world/lines.json", "assets/world/lines.json"),
+    ("assets/game/landmarks.json", "assets/game/landmarks.json"),
 ] + [(f"assets/game/map_{i}.json", f"assets/game/map_{i}.json") for i in LINES]
+
+
+def build_version():
+    """Version aus dem Meta-Tag der Hülle, damit im Push-Log steht, was hochgeht."""
+    try:
+        with open(os.path.join(ROOT, "game.html"), encoding="utf-8") as f:
+            m = re.search(r'<meta name="build" content="([^"]+)"', f.read())
+        return m.group(1) if m else "?"
+    except OSError:
+        return "?"
 
 
 def main():
@@ -41,7 +53,7 @@ def main():
 
     total = sum(os.path.getsize(os.path.join(dp, f))
                 for dp, _, fs in os.walk(OUT) for f in fs)
-    print(f"{len(FILES)} Dateien, {total/1e6:.2f} MB entpackt, "
+    print(f"{build_version()}: {len(FILES)} Dateien, {total/1e6:.2f} MB entpackt, "
           f"{os.path.getsize(ZIP)/1e6:.2f} MB als Zip -> {os.path.relpath(ZIP, ROOT)}")
 
 

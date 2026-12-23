@@ -5,8 +5,12 @@
 `css/`, `js/`, `assets/`. Kein Server, keine externen Requests, läuft offline im Browser.
 
 Enthält `assets/world/lines.json` und `assets/game/map_<linie>.json` für alle zwölf Linien.
+Das Zip ist Build-Ausgabe und steht nicht im Repo (siehe `.gitignore`).
 Neu bauen: `python3 tools/itch_build.py` – hochladen: `bash tools/itch_publish.sh`
-(Key aus `BUTLER_API_KEY` oder `Itch_Api_Key`, Ziel `timludovic/tramsim:html5`).
+(Key aus `BUTLER_API_KEY`, `Itch_Api_Key` oder `Itch`, Ziel `timludovic/tramsim:html5`).
+butler selbst: `https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default`
+(die alte Domain `broth.itch.ovh` löst nicht mehr auf) nach `~/bin/butler`.
+Die Version steht im `<meta name="build">` von `game.html` und erscheint im Startbild.
 
 ## Hochladen
 **Weg A (ohne API-Key):** itch.io → *Create new project* → **Kind of project: HTML** →
@@ -49,7 +53,7 @@ Weichen, Rangieren, Wetter, Fahrgäste – Pixelart im Querformat mit Karriere u
 > Ampeln und echte Rangierarbeit, wenn die Weiche falsch stand: ins Stumpfgleis, zurücksetzen,
 > weiter.
 >
-> Der Fahrmotor hat eine Temperaturanzeige: Dauervollgas heizt ihn auf, ab 92 °C wird die Leistung
+> Der Fahrmotor hat eine Temperaturanzeige: Dauervollgas heizt ihn auf, ab 94 °C wird die Leistung
 > gedrosselt, ab 102 °C schaltet der Thermoschutz ab – dann heißt es abkühlen. Fahrstufe 2 reicht.
 >
 > **Fahrschule** im Startbild: sechs Schritte – anfahren, klingeln, Sifa, Zielbremsen, Türen,
@@ -59,9 +63,25 @@ Weichen, Rangieren, Wetter, Fahrgäste – Pixelart im Querformat mit Karriere u
 > lassen sich einzelne Wagen bedienen; ein Wagen neben dem Bahnsteig kostet 25 Punkte.
 >
 > **Verkehr:** Autos fahren auf den Straßen aus OpenStreetMap, Gegenbahnen kommen entgegen,
-> Fußgänger und Radfahrer kreuzen. Ein Klingelstoß schickt sie zurück (+20); blinkt oben rechts
-> „KLINGEL xx m“, heißt es klingeln. Fahrgäste warten sichtbar am Bahnsteig und laufen animiert
-> zur Tür.
+> Fußgänger und Radfahrer kreuzen. Jede Kreuzung hat eigene Rot-Grün-Ampeln für die Autos:
+> Sie halten vor der Haltlinie, fahren nur bei Grün und nur ein, wenn hinter dem Gleis Platz
+> ist. Naht die Bahn, wird sofort geräumt; die Bahn bekommt erst Grün, wenn kein Auto mehr
+> auf dem Gleis ist. Straßen, die das Gleis nur streifen oder neben ihm verlaufen, bleiben
+> für Autos gesperrt. Ein Klingelstoß schickt Querverkehr zurück (+20) und schickt auch Autos
+> zügig über die Kreuzung; blinkt oben rechts „KLINGEL xx m“, heißt es klingeln. Fahrgäste warten
+> sichtbar am Bahnsteig und laufen animiert zur Tür.
+>
+> **Wahrzeichen an echter Lage:** Vom Zwinger über Semperoper, Frauenkirche, Residenzschloss und
+> Goldenen Reiter bis zu Blauem Wunder, Albertplatz, Hauptbahnhof, Gläserner Manufaktur, Großer
+> Garten, Yenidze und Stadion – 20 Dresdner Wahrzeichen stehen in der Karte, wo sie wirklich sind.
+> Kommt man vorbei, erscheint eine Karte mit Name, Richtung und Abstand, am Gleis steht ein Schild,
+> die Minimap markiert sie, ein goldener Zeiger am Bildrand zeigt auf weit entfernte, und die
+> Abrechnung zählt die entdeckten Wahrzeichen.
+>
+> **Licht und Leben:** Bei Nacht leuchten Straßenlaternen, Fenster, Bahnsteig- und Werbeleuchten,
+> Signale, Auto-Ampeln, Weichenlaternen, Baustellenbaken, Scheinwerfer und angestrahlte Wahrzeichen.
+> An den Haltestellen stehen Werbetafeln, Fahrscheinautomaten, Bänke und Fahrradständer, Fahrgäste
+> warten und schlendern; mehr Weichen und mehr Gegenbahnen sorgen für Betrieb.
 >
 > Wetter und Tageszeit (Sonne, Regen, Schnee, Laub, Nebel, Nacht mit Scheinwerfer), Fahrgaststimmung,
 > Rollstuhlrampe, Ansagen und Entscheidungen bei Vorfällen. Doppeltraktion auf Wunsch.
@@ -80,6 +100,18 @@ GESCHICHTE/FAHRSCHULE im Startbild · Esc Kapitel schließen ·
 R neu · +/− Zoom · P Pause
 
 **Tags:** `pixel-art`, `tram`, `driving`, `simulation`, `2d`, `germany`, `dresden`
+
+## Bilder
+
+`release/itch/cover.png` (630 × 500, Pflicht fürs Grid) und `release/itch/screenshot-1.png`
+bis `-3.png` (1280 × 720) – bei itch als Cover bzw. unter *Screenshots* hochladen.
+
+## Credits (Feld „Credits“)
+
+Gleis-, Haltestellen- und Kartendaten: © OpenStreetMap-Mitwirkende, ODbL 1.0
+(https://www.openstreetmap.org/copyright). Liniennetz nach den DVB-Linienübersichten –
+kein offizielles Angebot der DVB AG. Code: MIT (`LICENSE`). Klingel, Fahrgeräusch und
+Ansagen entstehen zur Laufzeit im Browser; es werden keine Audio-Dateien mitgeliefert.
 
 ## Hinweis
 Kein offizielles Angebot der DVB AG. Gleisverlauf und Haltestellen aus OpenStreetMap (ODbL).

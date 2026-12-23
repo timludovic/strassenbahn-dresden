@@ -6,14 +6,14 @@ Du übernimmst einen Kurs der Linie 1 (und elf weiterer DVB-Linien), hältst den
 
 ## Spielen
 
-Einfach `game.html` über einen beliebigen Webserver ausliefern (die Streckendaten werden per HTTP geladen):
+Einfach `game.html` über einen beliebigen Webserver ausliefern (die Streckendaten werden per HTTP geladen); die Wurzel `index.html` leitet dorthin weiter:
 
 ```bash
 python3 -m http.server 3002
 # danach http://localhost:3002/game.html öffnen
 ```
 
-Fertiges itch.io-Paket: `release/linie-1-itch.zip` (HTML-Spiel; im Zip-Wurzelverzeichnis heißt der Einstiegspunkt `index.html`, im Quellordner `game.html`). Store-Text und Upload-Notizen stehen in `release/README-ITCH.md`.
+itch.io-Paket: `release/linie-1-itch.zip` (HTML-Spiel; im Zip-Wurzelverzeichnis heißt der Einstiegspunkt `index.html`, im Quellordner `game.html`). Das Zip ist Build-Ausgabe und deshalb nicht im Repo – neu bauen mit `python3 tools/itch_build.py`. Store-Text und Upload-Notizen stehen in `release/README-ITCH.md`.
 
 ## Netzkarte (ganze Stadt)
 
@@ -81,6 +81,17 @@ echten Namen.
   erst alle Ränder und dann alle Füllungen – so bleiben keine dunklen Trennlinien an Kreuzungen.
   Das Fahrgleis zeichnet das Spiel selbst, dadurch ist die eigene Schiene lückenlos.
 - Linienwahl: Linienknopf oben links oder die Knopfreihe im Startbild.
+- Wahrzeichen: `assets/game/landmarks.json` (erzeugt mit `python3 tools/geo/game_landmarks.py` aus
+  den OSM-Cache-Daten und `tools/geo/landmarks_extra.json`) – 20 Dresdner Wahrzeichen an ihrer
+  echten Lage: Frauenkirche, Zwinger, Semperoper, Hauptbahnhof, Albertplatz, Blaues Wunder,
+  Augustusbrücke, Albertbrücke, Großer Garten, Goldener Reiter, Residenzschloss, Yenidze,
+  Kulturpalast, Gläserne Manufaktur, Bahnhof Neustadt, Rudolf-Harbig-Stadion, Neues Rathaus,
+  Kreuzkirche, Hygiene-Museum (mit weiter Sichtweite) und Marienbrücke. Was nahe am Gleis liegt,
+  zeichnet das Spiel (Dach- und Grundrisse, Brücken, Brunnen, Statue, Baumreihen); kommt man
+  vorbei, blinkt eine Karte mit Name, Richtung und Abstand ein, am Gleis steht ein braunes Schild,
+  die Minimap markiert das Wahrzeichen, und ein goldener Zeiger am Bildrand zeigt auf weit
+  entfernte Wahrzeichen (Semperoper, Frauenkirche, Großer Garten) in Blickrichtung. Jedes zählt
+  einmal; in der Abrechnung steht „Wahrzeichen x/y“.
 
 Die Kamera sitzt am Wagen, dreht mit der Fahrtrichtung und hält den Zug senkrecht in der Bildmitte
 über die ganze freie Höhe – in der Kurve dreht sich die Stadt um ihn herum, der Zug biegt sich
@@ -91,23 +102,36 @@ Höhe – deutlich näher am Boden als Verfolg oder Führerstand.
 **Rechtsverkehr:** Der eigene Wagen läuft immer auf dem rechten Gleis der Fahrtrichtung, Gegenbahnen
 kommen auf dem linken Gleis entgegen (Gleisabstand 4 m, damit man es im Pixelbild sieht).
 
-**Ampeln an Bahn/Kfz-Kreuzungen:** Jede groessere Kreuzung mit dem Autoverkehr hat
-eine eigene Haltlinie 9 m vor der Kreuzung; Bahn und Querverkehr wechseln sich in
-festen Phasen ab (32 s: 15 s Bahn-Gruen, 3 s Raeumzeit, 14 s Querverkehr-Gruen).
-Bei Bahn-Rot fahren Autos und Fussgaenger ueber die Gleise, bei Bahn-Gruen halten
-sie vor der Kreuzung (bis 22 m davor) und lassen die Gleise frei. Steht noch jemand im
-Kreuzungsbereich oder wartet ein Auto direkt auf dem Gleis, bleibt die Bahn rot,
-bis geraeumt ist; steht der Zug selbst im Bereich, wartet die Freigabe des
-Querverkehrs, bis er durch ist – so treffen sich Bahn und Auto nie in der
-Kreuzung. Querverkehr faehrt nur an diesen ampelgesicherten Kreuzungen; kleine
-Nebenkreuzungen ohne Ampel bekommen keinen. Die Vorrangschaltung („A“-Platte)
-kuerzt das Rot nicht ab: an einer Kreuzung zeigt die Ampel nur in der Bahnphase
-Fahrt. Die Wartezeit ist im Fahrplan eingeplant (`planAt`, 5,4 s je signalisierter
-Kreuzung).
+**Ampeln an Bahn/Kfz-Kreuzungen:** Jede Kreuzung zwischen Strasse und Tramgleis hat
+eine eigene Steuerung fuer den Autoverkehr. Die Autos haben an jeder Zufahrt eine
+Rot-Gruen-Ampel und eine Haltlinie vor dem Gleisbereich; die Bahn hat Vorrang.
+Kommt der Zug in Reichweite (so frueh, dass jedes Auto noch sicher bremsen oder die
+Kreuzung verlassen kann), endet Auto-Gruen sofort. Vor der Bahn-Freigabe liegen drei
+Sekunden Raeumzeit, und der Zug bekommt erst Gruen, wenn kein Auto und kein
+Querverkehr mehr auf den Gleisen ist. Autos, die zu spaet zum Bremsen sind, fahren
+bei Rot durch; die Bahn wartet, bis auch sie das Gleis verlassen haben. Autos fahren
+nur ein, wenn hinter dem Gleis Platz ist, halten Abstand zum Vordermann und fahren
+rechts; so bleibt die Kreuzung frei. Ist keine Bahn in der Naehe, bekommen wartende
+Autos nach der Raeumzeit Gruen. An grossen Kreuzungen zeigt die Strassenbahn-Ampel
+(Formen statt Farben, mit Erkennungsplatte „A“) die Freigabe; an kleineren Kreuzungen gilt dieselbe
+Autosteuerung, die Bahn muss dort nicht halten. Strassen, die den Gleisbereich ohne
+eigene signalisierte Zufahrt beruehren (z. B. Parallelstrassen oder Stichstrassen
+am Gleis), bleiben fuer den Autoverkehr gesperrt. Autos, die mit
+der Front auf dem Gleis stehen, fahren auf die Klingel weiter. Die moegliche Wartezeit
+ist im Fahrplan eingeplant (`planAt`, 8 s je signalisierter Kreuzung).
+
+**Licht und Leben:** Laternen entlang der Straßen, beleuchtete Fenster, Leuchten an Bahnsteigen und
+Werbeflächen, Signale, Auto-Ampeln, Weichenlaternen (grün/rot) und blinkende Baken an Baustellen
+und Engstellen leuchten additiv in der Nacht; Wahrzeichen werden angestrahlt, eigene und fremde
+Züge fahren mit Scheinwerferkegel und Schlusslicht, Autos und Querverkehr mit Licht. An jeder
+Haltestelle stehen zusätzlich Werbetafel, Fahrscheinautomat, Bank und Fahrradständer, dazu
+Wartende und ein schlendernder Passant. Die Weichen sitzen dichter aneinander (etwa 880–1560 m)
+und es fahren mehr Gegenbahnen, damit unterwegs mehr zu beobachten und zu prüfen ist.
 
 **Echte eingleisige Abschnitte:** Wo in OSM nur ein Tramgleis liegt (Außenäste der Linien 1, 4, 7, 8,
 13), ist auch im Spiel nur ein Gleis verlegt; beide Richtungen teilen es sich. An den Enden stehen
-Einfahrsignale (grün = frei, rot = Gegenbahn im Abschnitt). Kommt eine Gegenbahn, wartet man vor der
+Einfahrsignale (senkrechter Balken = frei, liegender = Gegenbahn im Abschnitt). Kommt eine
+Gegenbahn, wartet man vor der
 Einfahrt, die Gegenbahn hält draußen am Signal; nach der Durchfahrt gibt es +40. Berechnet aus den
 echten OSM-Gleisen mit `python3 tools/geo/single_track.py` (schreibt `single` in `lines.json`).
 
@@ -116,11 +140,12 @@ echten OSM-Gleisen mit `python3 tools/geo/single_track.py` (schreibt `single` in
   (nur im Stand). 1–5 Typ, R neu, +/− bzw. Mausrad Zoom, P Pause. **F** Sifa, **K** Klingel,
   **G** Sanden, **C** Kamera, **V** Foto, **M** Ansagen, **B** rangieren, **7–0** Türen Wagen 1–4.
 - **Fahrmotor-Thermik**: Dauervollgas wird bestraft. Die Motortemperatur steht oben als **MOT**-Chip
-  (Start je nach Wetter 20–34 °C). Ab 60 % Leistung heizt der Motor, Fahrstufe 4 mit rund 1,8 °C/s;
-  ab 92 °C drosselt die Steuerung die Leistung (Anzeige gelb, Motorgehäuse rot umrandet), ab 102 °C
-  schaltet der Thermoschutz ab: Zwangsbremsung, Hebel fällt auf 0, −60 Punkte, und erst unter 82 °C
-  gibt es wieder Strom. Fahrstufe 2 (50 %) ist thermisch stabil; im Rollen kühlt der Motor mit rund
-  1,1 °C/s ab, nach einer Abschaltung mit 3,4 °C/s – die Zwangspause ist also schnell vorbei.
+  (Start je nach Wetter 20–34 °C). Ab 65 % Leistung heizt der Motor, Fahrstufe 4 mit rund 1,2 °C/s,
+  Fahrstufe 3 nur noch leicht. Ab 94 °C drosselt die Steuerung die Leistung (Anzeige gelb,
+  Motorgehäuse rot umrandet), ab 102 °C schaltet der Thermoschutz ab: Zwangsbremsung, Hebel fällt
+  auf 0, −60 Punkte, und erst unter 84 °C gibt es wieder Strom. Fahrstufe 2 (50 %) ist thermisch
+  stabil und kühlt mit rund 0,7 °C/s ab; nach einer Abschaltung sind es 2,8 °C/s – die Zwangspause
+  ist also schnell vorbei.
   Am Ende steht die Höchsttemperatur im Fahrbericht.
 - **Fahrplan**: jede Fahrt hat eine Sollzeit (8,2 s pro 100 m plus 14 s je Halt). Oben läuft die
   Abweichung mit (±25 s grün, bis ±60 s gelb, darüber rot); pünktliche Halte geben +30, am Ende
@@ -129,11 +154,14 @@ echten OSM-Gleisen mit `python3 tools/geo/single_track.py` (schreibt `single` in
   Punkteverlust. Der Knopf zählt sichtbar herunter und wird unter 8 s rot. Im Startbild unter
   **Sifa → AUS** abschaltbar, wenn man ohne Wachsamkeitskontrolle fahren möchte (dann steht im HUD
   „SIFA AUS“).
+- **Fahrgeräusch**: ein tiefes Brummen, das mit Tempo und Fahrstufe steigt (Web Audio, abschaltbar
+  unter **Geräusch → AUS** im Startbild).
 - **Klingel**: der Dresdner Zweiklang („ding-dong“) über den Knopf **KLL** rechts oder **K** –
-  Fußgänger und Radfahrer auf den Gleisen treten zurück (+20). Sobald vorn jemand kreuzt, blinkt
-  oben rechts „KLINGEL xx m“; ein Druck reicht, bevor der Wagen heran ist. Autos sind echte
-  Verkehrsteilnehmer: Sie queren die Gleise, und wer nicht bremst, fährt ihnen hinein. Der rote
-  Hinweis „AUTO xx m“ warnt vor einem Auto auf den Gleisen.
+  Fußgänger und Radfahrer auf den Gleisen treten zurück (+20), Autos fahren zügig über die
+  Kreuzung. Sobald vorn jemand kreuzt, blinkt oben rechts „KLINGEL xx m“; ein Druck reicht, bevor
+  der Wagen heran ist. Der rote Hinweis „AUTO xx m“ warnt vor einem Auto auf den Gleisen. Autos
+  sind echte Verkehrsteilnehmer: Wer nicht bremst, fährt ihnen hinein – wer klingelt, schickt sie
+  vom Gleis. Steht der Zug vor einem Auto, räumt es nach kurzer Zeit selbst die Kreuzung.
 - **Türen pro Wagen**: **TÜREN** öffnet nur die Wagen, die am Bahnsteig stehen; mit **W1–W4**
   (Tasten **7–0**) lassen sich einzelne Wagen öffnen und schließen. Ein Wagen neben dem Bahnsteig
   ist im HUD orangefarben umrandet – seine Tür zu öffnen kostet 25 Punkte.
@@ -154,8 +182,8 @@ echten OSM-Gleisen mit `python3 tools/geo/single_track.py` (schreibt `single` in
 - **Ampeln (Form statt Farbe)**: Straßenbahn-Ampeln im Dresdner Stil – dunkles Gehäuse, weiße
   Formen: liegender Balken = Halt, senkrechter Balken = Fahrt, Schräge = Abzweig nach links/rechts.
   Sie stehen an jeder Haltestelle (Abfahrtsignal: Halt solange Türen offen) und an den großen
-  Straßenkreuzungen; an großen Kreuzungen erkennt die Ampel die Bahn („A“-Platte, Vorrangschaltung).
-  Quert ein Auto oder Radler, zeigt die Ampel Halt. Die Anzeige steht auch im HUD mit Entfernung;
+  Straßenkreuzungen; an großen Kreuzungen fordert die „A“-Platte die Bahn an, die Ampel gibt sie
+  aber erst nach der Räumzeit frei. Quert ein Auto oder Radler, zeigt die Ampel Halt. Die Anzeige steht auch im HUD mit Entfernung;
   über Halt zu fahren kostet 50 Punkte, freie Fahrt gibt 5.
 - **Eingleisig und Engstellen**: echte eingleisige Strecken aus den OSM-Gleisen (ein Gleis, Signale
   an beiden Enden) und dazu eingleisige Baustellenabschnitte mit Absperrung. Kommt eine Gegenbahn,
@@ -169,7 +197,8 @@ echten OSM-Gleisen mit `python3 tools/geo/single_track.py` (schreibt `single` in
 - **Querverkehr** an Kreuzungen: Autos und Radler kreuzen das Gleis – rechtzeitig bremsen. Wer
   trotzdem auffährt, bekommt eine Warnung und −80; das Auto wird aus dem Weg gesetzt und
   blockiert die Strecke nicht, sondern taucht weiter hinten wieder auf.
-- **Vorrangschaltung**: nähert man sich einem Signal, schaltet die Leitstelle auf Grün (HUD „VORRANG“).
+- **Vorrangschaltung**: an Haltestellen- und Weichensignalen schaltet die Leitstelle bei Annäherung
+  auf Fahrt (HUD „VORRANG“); an Kreuzungen gilt die Ampelphase.
 - **Wetter, Nacht und Nebel** (Startbild): Sonne, Regen, Schnee, Laub und Nebel ändern Grip und
   Sicht; nachts fährt der Scheinwerferkegel mit, Regen und Schnee liegen als Partikel über der Stadt.
 - **Fahrgaststimmung**: sauberes Anfahren, pünktliche Halte und die Rampe heben sie, Rempler,
@@ -180,7 +209,9 @@ echten OSM-Gleisen mit `python3 tools/geo/single_track.py` (schreibt `single` in
 - **Entscheidungen**: Bei Vorfällen wie einem ohnmächtigen Fahrgast hält das Spiel an und bietet
   zwei Wege an (z. B. Notruf +60 oder weiterfahren) – mit Folgen für Punkte und Stimmung.
 - **Karriere**: Punkte, Fahrten und Bestwerte je Linie werden in `localStorage` gespeichert, Level
-  steigen alle 2500 Punkte, ab 3000 ist der Tatra frei.
+  steigen alle 2500 Punkte, ab 3000 ist der Tatra frei. **STATISTIK** im Startbild zeigt Level,
+  Punkte, die Bestwerte aller zwölf Linien und den Stand der Geschichte; **FORTSCHRITT LÖSCHEN**
+  setzt Karriere und Geschichte zurück (zwei Klicks).
 - **Minimap, Foto und Kamera**: oben links läuft die Linie als Miniaturkarte mit Positionspunkt;
   **FOTO** speichert einen 4-fach vergrößerten PNG-Schnappschuss, **KAM** schaltet zwischen Verfolg,
   Führerstand, Mitfahrer und **VOGEL** um (Vogel = dicht über dem Führerhaus, 14 m Bildhöhe).
@@ -272,4 +303,8 @@ assets/           Netz-, Strecken- und Bilddaten
 
 Die Karte ist eine spielbare, schematische Zeichnung des Dresdner Netzes – keine maßstabsgetreue Vermessung. Linienverläufe orientieren sich an den DVB-Linienübersichten (Stand Januar 2026); Zwischenhalte sind auf die wichtigen beschränkt.
 
-Kein offizielles Angebot der DVB AG. Nur zu Unterhaltungszwecken.
+## Lizenz und Quellen
+
+Der Code steht unter der MIT-Lizenz (`LICENSE`). Gleis-, Haltestellen- und Kartendaten:
+© OpenStreetMap-Mitwirkende, ODbL 1.0 – Einzelheiten in `CREDITS.md`. Kein offizielles Angebot
+der DVB AG. Nur zu Unterhaltungszwecken.
