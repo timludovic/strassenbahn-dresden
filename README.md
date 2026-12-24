@@ -2,7 +2,7 @@
 
 Ein detailverliebter 2D-Pixelart-Straßenbahn-Simulator für das Dresdner Netz – komplett im Browser, ohne Build-Werkzeuge, ohne Server.
 
-Du übernimmst einen Kurs der Linie 1 (und elf weiterer DVB-Linien), hältst den Fahrplan, quittierst die Sifa, bedienst Türen und Rollstuhlrampe, stellst Weichen selbst, achtest auf die Straßenbahn-Signale (Fs), rangierst nach einem Fehler zurück – und grüßt unterwegs die Kolleginnen und Kollegen. In der Geschichte **„Sechs Schichten“** fährst du vom ersten Tag im Depot bis Heiligabend; danach geht es frei auf jeder Linie weiter.
+Du übernimmst einen Kurs der Linie 1 (und elf weiterer DVB-Linien) in Hin- oder Rückrichtung, hältst den Fahrplan, quittierst die Sifa, bedienst Türen und Rollstuhlrampe, stellst Weichen selbst, achtest auf die Straßenbahn-Signale (Fs), rangierst nach einem Fehler zurück – und grüßt unterwegs die Kolleginnen und Kollegen. In der Geschichte **„Sechs Schichten“** fährst du vom ersten Tag im Depot bis Heiligabend; danach geht es frei auf jeder Linie und in beiden Richtungen weiter.
 
 ## Spielen
 
@@ -53,6 +53,8 @@ kannst du mit **EINRÜCKEN** noch in den Betriebshof fahren und den Wagen abrüs
 
 ## Spiel (game.html)
 
+**Startbildschirm:** Titelbild mit Linienwahl (1–4, 6–13), Richtungswahl (**HINFAHRT** oder **RÜCKFAHRT** mit den beiden Endstellen), großem **FAHRT STARTEN** sowie **GESCHICHTE**, **FAHRSCHULE**, **STATISTIK**, **GARAGE** und den Einstellungen (Sifa, Wetter, Zeit, Zug, Kamera, Ansagen, Geräusch, Andrang). Dazu kommen Tastenhinweise, Karriere, Fortschritt löschen und die Version. Die gewählte Richtung wird gespeichert.
+
 Querformat (16:9-Bühne, letterboxed) im Pixelstil: gezeichnet wird auf einer Leinwand mit
 192×108 als Grundmaßstab, die je nach Bildschirmgröße 2× bis 3× aufgelöst wird (384×216 bis
 576×324); per CSS `image-rendering: pixelated` wird scharf hochskaliert, sodass ein Pixel etwa
@@ -92,7 +94,8 @@ echten Namen.
   Bürgersteige, gestrichelte Mittellinien auf breiten Straßen, Straßenbäume, Park- und Hofbäume,
   Wiesen mit Grasbüscheln und Blumen, parkende Autos am Fahrbahnrand und Fußgänger auf den
   Gehwegen. Die Minimap zeigt die Linie mit allen Halten, Start und Ziel, Wahrzeichen und Raster.
-- Linienwahl: Linienknopf oben links oder die Knopfreihe im Startbild.
+- Linienwahl: Linienknopf oben links oder die Knopfreihe im Startbildschirm; dort wird auch die Richtung gewählt.
+- **Richtung wählbar:** Jede Linie ist in beiden Richtungen fahrbar – z. B. Linie 7 Weixdorf → Pennrich oder Pennrich → Weixdorf. Halte, Zielansage, Zielanzeige, Bahnsteige, eingleisige Abschnitte und Wahrzeichen werden für die Rückrichtung mitgespiegelt; die Geschichte fährt immer in ihrer festgelegten Richtung.
 - Wahrzeichen: `assets/game/landmarks.json` (erzeugt mit `python3 tools/geo/game_landmarks.py` aus
   den OSM-Cache-Daten und `tools/geo/landmarks_extra.json`) – 20 Dresdner Wahrzeichen an ihrer
   echten Lage: Frauenkirche, Zwinger, Semperoper, Hauptbahnhof, Albertplatz, Blaues Wunder,
@@ -314,7 +317,7 @@ Steuerung: `W`/`↑` Gas, `S`/`↓` Bremse, `D` Türen, `Leertaste` Notbremse, `
 - **Schnelles Spieltempo**: standardmäßig 3× Zeitraffer, per Klick auf 1×/2× drosselbar; Türen, Fahrgastwechsel und Signale sind zusätzlich gestrafft.
 - **Luftbild-Optik**: Dächer mit Schlagschatten, Wiesen und Bäume, Asphalt mit Gehwegen, parkende Autos, Elbe – in niedriger Auflösung (ca. 4 CSS-Pixel pro Bildpixel) gerendert und ohne Weichzeichnung hochskaliert, also bewusst grob gepixelt.
 - **Fahrschalter-Hebel** mit Neutralstellung: oben Gas, unten Bremse, stufenlos; Türen und Rampe sind verriegelt.
-- **12 echte DVB-Linien** (1, 2, 3, 4, 6–13) mit Endstellen und Haltestellenfolgen (Stand 2026), beide Richtungen – der komplette Streckenverlauf der gewählten Linie liegt beim Start schon berechnet vor und ist von Anfang an auf der Karte eingezeichnet.
+- **12 echte DVB-Linien** (1, 2, 3, 4, 6–13) mit Endstellen und Haltestellenfolgen (Stand 2026), jede in Hin- und Rückrichtung wählbar – der komplette Streckenverlauf der gewählten Linie liegt beim Start schon berechnet vor und ist von Anfang an auf der Karte eingezeichnet.
 - **Straßenbahn-Signale (Fs)** wie in Dresden: weißer Balken im schwarzen Gehäuse – Hp0 waagerecht, Hp1 senkrecht, Hp2 schräg (die Schräge zeigt den Weichenast); dazu Signalhalt, Hp0-Überfahren kostet Punkte.
 - **Weichen** selbst stellen – falsche Stellung bleibt rot und führt in die Umleitung; die Karte zeigt den gebogenen Weichenverlauf.
 - **Fahrgastwechsel** mit Ein-/Aussteigen, Nachläufer-Event und kleinen Sprechblasen.

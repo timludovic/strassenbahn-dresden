@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#05080a">
 <title>Straßenbahn Dresden</title>
-<meta name="build" content="v39">
+<meta name="build" content="v40">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="css/game.css?v=39">
+<link rel="stylesheet" href="css/game.css?v=40">
 </head>
 <body>
 <div id="wrap">
@@ -110,25 +110,47 @@
     <div id="lmEdge" aria-hidden="true"><i></i><span id="lmEdgeTxt"></span></div>
 
     <div id="start" class="overlay">
-      <div class="card">
-        <h1>STRASSENBAHN DRESDEN</h1>
-        <div class="pick" id="linePick"></div>
-        <p id="lineInfo" class="info"></p>
-        <div class="goRow"><button id="btnStory">GESCHICHTE</button></div>
-        <p class="storyHint" id="storyHint">Sechs Schichten – von der ersten Fahrt bis Heiligabend.</p>
-        <div class="goRow"><button id="btnGo">FREIE FAHRT</button><button id="btnTut">FAHRSCHULE</button><button id="btnStats">STATISTIK</button><button id="btnGarageStart">GARAGE</button></div>
-        <div class="sets" id="setRows"></div>
-        <p class="storyHint" id="eventInfo"></p>
-        <p class="career" id="career"></p>
-        <ul class="keys">
-          <li>Großer Hebel links: hoch = Strom, runter = Bremse · TÜREN rechts</li>
-          <li>Motor nicht überhitzen: 50 % reicht, Vollgas nur kurz</li>
-          <li>Rechts fahren · Ampeln: liegender Balken = Halt, senkrechter = Fahrt, Schräge = Abzweig · Weiche ◀ ▶</li>
-          <li>SIFA quittieren (abschaltbar) · SANDEN · Rampe · Fahrschule im Startbild · W1–W4 · Garage (H)</li>
-          <li><kbd>W</kbd>/<kbd>↑</kbd> Gas · <kbd>S</kbd>/<kbd>↓</kbd> Bremse · <kbd>F</kbd> Sifa · <kbd>K</kbd> Klingel · <kbd>G</kbd> Sanden</li>
-        </ul>
-        <div class="goRow tiny"><button id="btnWipe">FORTSCHRITT LÖSCHEN</button></div>
-        <p class="ver" id="ver"></p>
+      <div class="card startCard">
+        <div class="titleBlock">
+          <span class="kicker">Der Simulator · Dresden</span>
+          <h1><span class="titleBadge" id="titleBadge">1</span>STRASSENBAHN DRESDEN</h1>
+          <span class="sub">12 Linien · Echte Gleise · 2 Richtungen</span>
+        </div>
+        <div class="startGrid">
+          <div class="startMain">
+            <span class="sectLabel">Linie wählen</span>
+            <div class="pick" id="linePick"></div>
+            <p id="lineInfo" class="info"></p>
+            <span class="sectLabel">Richtung wählen</span>
+            <div class="dirPick" id="dirPick"></div>
+            <div class="goRow mainGo"><button id="btnGo">FAHRT STARTEN</button></div>
+            <p class="storyHint" id="eventInfo"></p>
+            <ul class="keys">
+              <li>Großer Hebel links: hoch = Strom, runter = Bremse · TÜREN rechts</li>
+              <li>Motor nicht überhitzen: 50 % reicht, Vollgas nur kurz</li>
+              <li>Rechts fahren · Ampeln: liegender Balken = Halt, senkrechter = Fahrt, Schräge = Abzweig · Weiche ◀ ▶</li>
+              <li>SIFA quittieren (abschaltbar) · SANDEN · Rampe · Fahrschule im Startbild · W1–W4 · Garage (H)</li>
+              <li><kbd>W</kbd>/<kbd>↑</kbd> Gas · <kbd>S</kbd>/<kbd>↓</kbd> Bremse · <kbd>F</kbd> Sifa · <kbd>K</kbd> Klingel · <kbd>G</kbd> Sanden</li>
+            </ul>
+          </div>
+          <div class="startSide">
+            <span class="sectLabel">Spielmodus</span>
+            <div class="menuBtns">
+              <button id="btnStory">GESCHICHTE</button>
+              <button id="btnTut">FAHRSCHULE</button>
+              <button id="btnStats">STATISTIK</button>
+              <button id="btnGarageStart">GARAGE</button>
+            </div>
+            <p class="storyHint" id="storyHint">Sechs Schichten – von der ersten Fahrt bis Heiligabend.</p>
+            <span class="sectLabel">Einstellungen</span>
+            <div class="sets" id="setRows"></div>
+          </div>
+        </div>
+        <div class="startFoot">
+          <p class="career" id="career"></p>
+          <div class="goRow tiny"><button id="btnWipe">FORTSCHRITT LÖSCHEN</button></div>
+          <p class="ver" id="ver"></p>
+        </div>
       </div>
     </div>
 
@@ -197,6 +219,6 @@
     </div>
   </div>
 </div>
-<script src="js/game.js?v=39"></script>
+<script src="js/game.js?v=40"></script>
 </body>
 </html>

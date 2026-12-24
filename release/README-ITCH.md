@@ -26,11 +26,17 @@ Embed: **1280 × 720** oder *fullscreen*.
 
 **Titel:** Straßenbahn Dresden – Der Simulator
 
-**Kurzbeschreibung:** Zwölf Dresdner Straßenbahnlinien auf echtem Gleisnetz: Fahrplan, Sifa,
-Weichen, Rangieren, Wetter, Fahrgäste, Anschlusssicherung, Tagesaufträge und Einrückfahrt –
-Pixelart im Querformat mit Karriere und der Geschichte „Sechs Schichten“.
+**Kurzbeschreibung:** Zwölf Dresdner Straßenbahnlinien auf echtem Gleisnetz, jede in Hin- und
+Rückrichtung: Fahrplan, Sifa, Weichen, Rangieren, Wetter, Fahrgäste, Anschlusssicherung,
+Tagesaufträge und Einrückfahrt – Pixelart im Querformat mit Karriere und der Geschichte
+„Sechs Schichten“.
 
 **Beschreibung:**
+> **Startbildschirm mit Linien- und Richtungswahl:** Linie aussuchen, **HINFAHRT** oder
+> **RÜCKFAHRT** wählen (z. B. Linie 7 Weixdorf → Pennrich oder Pennrich → Weixdorf) und mit
+> **FAHRT STARTEN** losfahren. Dazu Geschichte, Fahrschule, Statistik, Garage und alle
+> Einstellungen übersichtlich auf einem Titelbild.
+>
 > **Geschichte „Sechs Schichten“:** sechs kurze, zusammenhängende Schichten mit Briefing,
 > Funksprüchen und Zielvorgaben – vom ersten Tag in Prohlis über Regen, Hitze und Nachtfahrt
 > bis zur letzten Fahrt an Heiligabend. Gewertet wird eine Schicht, wenn alle vorgesehenen
@@ -38,7 +44,9 @@ Pixelart im Querformat mit Karriere und der Geschichte „Sechs Schichten“.
 > jede geschaffte Schicht schaltet die nächste frei. Nach der letzten Schicht fährst du auf
 > Wunsch noch als Einrückfahrt in den Betriebshof und rüstest den Wagen ab.
 >
-> Alle Linien 1–4 und 6–13, jede auf ihrem echten Gleisverlauf: 12 bis 33 km, 26 bis 66 Halte.
+> Alle Linien 1–4 und 6–13, jede auf ihrem echten Gleisverlauf und in beiden Richtungen fahrbar:
+> 12 bis 33 km, 26 bis 66 Halte. In Rückrichtung werden Halte, Bahnsteige, Zielansage,
+> Zielanzeige, eingleisige Abschnitte und Wahrzeichen mitgespiegelt.
 >
 > **Garage und Designs:** acht Anstriche für die eigene Bahn – DVB Gelb, Linienfarbe, Elfenbein-Rot,
 > Elbflorenz, Nachtlinie, Weihnachtsbahn, Silberpfeil und Elbtal Grün – mit Vorschau, sofort
@@ -124,7 +132,8 @@ Pixelart im Querformat mit Karriere und der Geschichte „Sechs Schichten“.
 TÜREN-Knopf rechts · WEICHE ◀ ▶ und SIFA/SAND unten · W1–W4 für einzelne Wagen ·
 KAM/FOTO/TON/KLL rechts · W/↑ und S/↓ auf der Tastatur · Z/X Weiche links/rechts · F Sifa ·
 K Klingel · G Sanden · 7–0 Türen Wagen 1–4 · C Kamera · V Foto · M Ansagen · H Garage · B rangieren ·
-GESCHICHTE/FAHRSCHULE im Startbild · Esc Kapitel schließen ·
+Startbildschirm: Linie und HINFAHRT/RÜCKFAHRT wählen, FAHRT STARTEN, GESCHICHTE/FAHRSCHULE/
+STATISTIK/GARAGE, Einstellungen · Esc Kapitel schließen ·
 1–5 Wagentyp · Linienknopf oben links (auch Wetter, Nacht, Doppeltraktion, Kamera, Ansagen) ·
 R neu · +/− Zoom · P Pause
 

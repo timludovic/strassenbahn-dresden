@@ -80,11 +80,12 @@
   }
 
   /* --------------------------------------------------- Einstellungen */
-  const DEF_SET = { weather: 'sun', night: false, double: false, cam: 0, voice: false, sfx: true, sifa: true, skin: 'dvb', event: 'auto' };
+  const DEF_SET = { weather: 'sun', night: false, double: false, cam: 0, voice: false, sfx: true, sifa: true, skin: 'dvb', event: 'auto', dir: 1 };
   let SET = { ...DEF_SET };
   try { Object.assign(SET, JSON.parse(localStorage.getItem('tramdd.set') || '{}')); } catch (e) {}
   if (!SKINS.some(s => s.id === SET.skin)) SET.skin = 'dvb';
   if (!['auto', 'off', 'stadion', 'markt'].includes(SET.event)) SET.event = 'auto';
+  if (SET.dir !== 1 && SET.dir !== -1) SET.dir = 1;
   function saveSet() {
     /* Waehrend einer Geschichte duerfen Wetter, Nacht und Doppeltraktion
        nicht aus dem Kapitel in die freie Fahrt ueberschwappen. Kamera und
@@ -110,7 +111,7 @@
   const S = {
     s: 40, v: 0, doors: 0, doorTarget: 0, served: new Set(), score: 0, t: 0, veh: 0,
     started: false, paused: false, finished: false, zoom: 23, camAng: 0,
-    lineId: '1', missT: 0, pax: 0, fines: 0, prevS: 40, contactCd: 0,
+    lineId: '1', dir: 1, missT: 0, pax: 0, fines: 0, prevS: 40, contactCd: 0,
     inc: null, doorFault: 0, signalFail: 0, boardT: 0, alightT: 0, alight: 0, board: 0,
     boardStop: null, msgT: 0, flavorT: 30, mood: 70, sifa: SIFA_MAX, sifaDead: false,
     sand: 0, sandCd: 0, lat: 0, shunt: null, decide: null, ctx: null, rampDown: false,
@@ -174,8 +175,12 @@
     const mode = SET.event || 'auto';
     if (mode === 'off') return null;
     const inner = st => !st.skip && st.idx > 0 && st.idx < stops.length - 1;
+    /* Kandidaten in kanonischer Streckenordnung wählen, damit Hin- und
+       Rückrichtung dieselben Halte bekommen. */
     const markt = stops.filter(st => inner(st) &&
-      /Altmarkt|Postplatz|Pirnaischer Platz|Neustädter Markt|Theaterplatz/i.test(st.name)).slice(0, 3);
+      /Altmarkt|Postplatz|Pirnaischer Platz|Neustädter Markt|Theaterplatz/i.test(st.name))
+      .sort((a, b) => (a.canonS != null ? a.canonS : a.s) - (b.canonS != null ? b.canonS : b.s))
+      .slice(0, 3);
     const slm = landmarks.find(l => l.id === 'rudolf_harbig_stadion');
     let stad = [];
     if (slm) {
@@ -417,7 +422,7 @@
     const startS = line.start || 40;
 
     stops = line.stops.map((st, i) => ({
-      s: st.s, name: st.name, wait0: 1 + Math.floor(rng() * 5),
+      s: st.s, canonS: st.s, name: st.name, wait0: 1 + Math.floor(rng() * 5),
       stepFree: rng() < 0.68, plat: 24 + Math.round(rng() * 22),
       skip: false, served: false, missed: false, wait: 0, idx: i,
       event: null, connLine: null, connWait: 0, connAsked: false,
@@ -541,6 +546,42 @@
 
     applyEvent();
     for (const st of stops) st.wait = st.wait0;
+  }
+
+  /* Die Welt wird in kanonischer Hinrichtung gebaut. Für die Rückfahrt
+     werden alle streckenbezogenen Daten gespiegelt, damit Halte,
+     Baustellen, Anschlüsse, Andrang, Weichen und Zwischenfälle dieselben
+     bleiben und nur die Fahrtrichtung wechselt. */
+  function mirrorWorld(meta) {
+    segs = [];
+    buildPath(meta.chain.slice().reverse());
+    for (const st of stops) st.s = Math.max(0, Math.min(total, total - st.s));
+    stops.sort((a, b) => a.s - b.s);
+    sites.forEach(si => {
+      const a = total - si.s1, b = total - si.s0;
+      si.s0 = Math.max(0, a); si.s1 = Math.min(total, b);
+    });
+    sites.sort((a, b) => a.s0 - b.s0);
+    narrows.forEach(nz => { const a = total - nz.s1, b = total - nz.s0; nz.s0 = a; nz.s1 = b; });
+    narrows.sort((a, b) => a.s0 - b.s0);
+    switches.forEach(sw => { sw.s = total - sw.s; });
+    switches.sort((a, b) => a.s - b.s);
+    incidents.forEach(inc => { inc.s = total - inc.s; });
+    incidents.sort((a, b) => a.s - b.s);
+    oncoming.forEach(o => { o.s = Math.max(120, Math.min(total - 120, total - o.s)); });
+    const startS = Math.max(40, Math.min(total - 120, (stops[0] ? stops[0].s : 0) + 40));
+    ai.forEach((a, i) => { a.s = Math.min(total - 100, startS + 230 + i * 420); });
+    stops.forEach((st, i) => {
+      st.idx = i;
+      st.plan = Math.max(0, (st.s - startS) / 8.2 + i * 14);
+    });
+    const { chain: _chain, ...rest } = meta;
+    line = {
+      ...rest, stops, start: startS,
+      single: narrows.filter(nz => nz.kind === 'single').map(nz => [nz.s0, nz.s1]),
+    };
+    applyEvent(!S.story);
+    for (const st of stops) st.wait = st.skip ? 0 : st.wait0;
   }
 
   function buildTracks() {
@@ -1077,7 +1118,10 @@
       if (!v) continue;
       const range = lm.far ? 470 : 300;
       if (v[1] > range) continue;
-      landmarksNear.push({ ref: lm, s: v[0], d: v[1], side: v[2] });
+      /* In Rückrichtung liegen die Wahrzeichen bei gespiegelter Streckenlage
+         auf der anderen Seite. */
+      const rev = S.dir < 0;
+      landmarksNear.push({ ref: lm, s: rev ? Math.max(0, total - v[0]) : v[0], d: v[1], side: rev ? -v[2] : v[2] });
     }
     landmarksNear.sort((a, b) => a.s - b.s);
   }
@@ -3386,6 +3430,7 @@
     $('btnLine').textContent = S.lineId;
     $('btnLine').style.background = lineCol;
     $('btnLine').style.color = '#101010';
+    $('btnLine').title = 'Linie ' + S.lineId + ' · ' + (S.dir < 0 ? 'Rückrichtung' : 'Hinrichtung');
     $('btnVeh').textContent = veh().name + (SET.double ? ' ×2' : '');
     $('moodBar').style.width = S.mood + '%';
     $('moodBar').style.background = S.mood > 65 ? '#4ef07a' : S.mood > 35 ? '#ffd21a' : '#ff6a4f';
@@ -3917,7 +3962,7 @@
     /* Vor dem Linienwechsel sichern: setLine setzt Wagen und Position neu. */
     setBackup = {
       weather: SET.weather, night: SET.night, double: SET.double, veh: S.veh,
-      line: S.lineId,
+      line: S.lineId, dir: S.dir,
     };
   }
 
@@ -3934,7 +3979,7 @@
       $('storyIntro').classList.add('hidden');
       $('storyEnd').classList.add('hidden');
       $('end').classList.add('hidden');
-      await setLine(ch.line);
+      await setLine(ch.line, false, 1);
       if (!line || S.lineId !== String(ch.line)) {
         await abortStoryStart('Strecke nicht verfügbar');
         return;
@@ -4018,9 +4063,10 @@
     setBackup = null;
     /* Auch die vor der Schicht gewaehlte Linie zurueckholen; setLine setzt
        dabei Wagen und Position neu, darum die Einstellungen danach setzen. */
-    if (b.line != null && String(b.line) !== String(S.lineId)) {
+    const wantDir = b.dir === -1 ? -1 : 1;
+    if (b.line != null && (String(b.line) !== String(S.lineId) || S.dir !== wantDir)) {
       try {
-        await setLine(String(b.line));
+        await setLine(String(b.line), false, wantDir);
         if (String(S.lineId) !== String(b.line)) toast('Vorherige Linie konnte nicht geladen werden');
       } catch (e) { console.error(e); }
     }
@@ -5155,24 +5201,30 @@
     return r.json();
   }
 
-  async function setLine(id, keepStart) {
+  async function setLine(id, keepStart, dir) {
     if (loading || !LINES) return;
     const meta = LINES[id];
     if (!meta) return;
+    const prevDir = S.dir;
     loading = true;
     try {
       if (!mapCache.has(id)) {
-        toast('Linie ' + id + ' lädt …');
+        if ($('start').classList.contains('hidden')) toast('Linie ' + id + ' lädt …');
         mapCache.set(id, await fetchJSON('assets/game/map_' + id + '.json'));
       }
       map = mapCache.get(id);
-      line = meta;
+      if (dir === 1 || dir === -1) S.dir = dir;
+      const rev = S.dir < 0;
       lineCol = meta.color;
       S.lineId = String(id);
       clearWorld();
+      /* Erst die kanonische Hinrichtung bauen, für die Rückfahrt dann
+         dieselbe Welt spiegeln (Halte, Eingleis, Wahrzeichen, Ereignisse). */
+      line = meta;
       buildPath(meta.chain);
-      buildLandmarkLine();
       buildWorld();
+      if (rev) mirrorWorld(meta);
+      buildLandmarkLine();
       buildTracks();
       indexItems();
       buildStreetTraffic();
@@ -5187,10 +5239,13 @@
       paintLineButtons();
       resize();
       updateHud();
+      const ls = line.stops;
       $('lineInfo').textContent =
-        `${(meta.length / 1000).toFixed(1)} km · ${meta.stops.length} Halte · ${veh().name} · ` +
-        `${Math.round(veh().vmax * 3.6)} km/h · ${meta.stops[0].name} → ${meta.stops[meta.stops.length - 1].name}`;
+        `Linie ${id} · ${(total / 1000).toFixed(1).replace('.', ',')} km · ${ls.length} Halte · ${veh().name} · ` +
+        `${Math.round(veh().vmax * 3.6)} km/h`;
+      $('lineInfo').title = ls[0].name + ' → ' + ls[ls.length - 1].name;
     } catch (err) {
+      S.dir = prevDir;
       toast('Linie ' + id + ' konnte nicht geladen werden');
       console.error(err);
     } finally {
@@ -5200,6 +5255,51 @@
 
   function paintLineButtons() {
     for (const b of $('linePick').children) b.classList.toggle('on', b.dataset.line === S.lineId);
+    const badge = $('titleBadge');
+    if (badge) {
+      badge.textContent = S.lineId;
+      const hex = String(lineCol || '#f6c40a').replace('#', '');
+      const rr = parseInt(hex.slice(0, 2), 16) || 0, gg = parseInt(hex.slice(2, 4), 16) || 0, bb = parseInt(hex.slice(4, 6), 16) || 0;
+      const lum = 0.299 * rr + 0.587 * gg + 0.114 * bb;
+      badge.style.background = lineCol || '#f6c40a';
+      badge.style.color = lum < 135 ? '#fff' : '#1a1405';
+      badge.style.textShadow = lum < 135 ? '1px 1px 0 rgba(0,0,0,.55)' : 'none';
+    }
+    paintDirPick();
+  }
+
+  /* Richtungswahl im Startbild: Hin- und Rückrichtung mit Endstellen. */
+  function paintDirPick() {
+    const box = $('dirPick');
+    if (!box) return;
+    const meta = LINES && LINES[S.lineId];
+    if (!meta || !meta.stops || !meta.stops.length) return;
+    const a = meta.stops[0].name, b = meta.stops[meta.stops.length - 1].name;
+    const opts = [
+      { dir: 1, label: 'HINFAHRT', route: a + ' → ' + b },
+      { dir: -1, label: 'RÜCKFAHRT', route: b + ' → ' + a },
+    ];
+    box.innerHTML = '';
+    for (const o of opts) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'dirbtn' + (S.dir === o.dir ? ' on' : '');
+      btn.dataset.dir = String(o.dir);
+      btn.setAttribute('aria-pressed', S.dir === o.dir ? 'true' : 'false');
+      const ic = document.createElement('i'); ic.textContent = S.dir === o.dir ? '▶' : '›';
+      const lab = document.createElement('b'); lab.textContent = o.label;
+      const rt = document.createElement('span'); rt.textContent = o.route;
+      btn.append(ic, lab, rt);
+      btn.addEventListener('click', async () => {
+        if (loading || S.story || S.dir === o.dir) return;
+        S.dir = o.dir;
+        SET.dir = o.dir;
+        saveSet();
+        keys.clear();
+        await setLine(S.lineId);
+      });
+      box.appendChild(btn);
+    }
   }
 
   function buildLineButtons() {
@@ -5582,6 +5682,7 @@
       ]);
       LINES = boot[0].lines;
       landmarks = (boot[1] && boot[1].landmarks) || [];
+      S.dir = SET.dir === -1 ? -1 : 1;
       buildLineButtons();
       buildSettings();
       paintVer();
