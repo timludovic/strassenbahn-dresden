@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#05080a">
 <title>Straßenbahn Dresden</title>
-<meta name="build" content="v38">
+<meta name="build" content="v39">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="css/game.css?v=38">
+<link rel="stylesheet" href="css/game.css?v=39">
 </head>
 <body>
 <div id="wrap">
@@ -28,6 +28,7 @@
       <div class="brow2">
         <b id="planChip" class="chip ok">±0 s</b>
         <b id="motChip" class="chip ok">MOT 40°</b>
+        <b id="connChip" class="chip warn hidden">ANSCHLUSS</b>
         <b id="sig" class="sig off">—</b>
         <b id="bauChip" class="chip warn hidden">BAUSTELLE</b>
         <b id="singleChip" class="chip warn hidden">EINGLEISIG</b>
@@ -39,6 +40,10 @@
         <b id="storyTitle">KAP. 1</b>
         <span id="storyBeat" class="hidden"><b id="storyWho"></b><i id="storyText"></i></span>
         <span id="storyGoal">—</span>
+      </div>
+      <div class="brow3 hidden" id="taskRow">
+        <b>AUFTRÄGE</b>
+        <span id="taskList"></span>
       </div>
     </div>
 
@@ -113,6 +118,7 @@
         <p class="storyHint" id="storyHint">Sechs Schichten – von der ersten Fahrt bis Heiligabend.</p>
         <div class="goRow"><button id="btnGo">FREIE FAHRT</button><button id="btnTut">FAHRSCHULE</button><button id="btnStats">STATISTIK</button><button id="btnGarageStart">GARAGE</button></div>
         <div class="sets" id="setRows"></div>
+        <p class="storyHint" id="eventInfo"></p>
         <p class="career" id="career"></p>
         <ul class="keys">
           <li>Großer Hebel links: hoch = Strom, runter = Bremse · TÜREN rechts</li>
@@ -175,7 +181,7 @@
         <p class="route" id="endStats"></p>
         <ul class="goals" id="endGoals"></ul>
         <div class="dialog" id="endDialog"></div>
-        <div class="goRow"><button id="btnNextChapter">WEITER</button><button id="btnToStory">KAPITEL</button></div>
+        <div class="goRow"><button id="btnDepot" class="hidden">EINRÜCKEN</button><button id="btnNextChapter">WEITER</button><button id="btnToStory">KAPITEL</button></div>
       </div>
     </div>
 
@@ -191,6 +197,6 @@
     </div>
   </div>
 </div>
-<script src="js/game.js?v=38"></script>
+<script src="js/game.js?v=39"></script>
 </body>
 </html>

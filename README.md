@@ -48,7 +48,8 @@ sie, wenn die Zielhaltestelle bedient, alle vorgesehenen Halte angefahren und ke
 passiert ist; die übrigen Vorgaben bringen Bonuspunkte. Geschaffte Schichten schalten die nächste frei,
 Bestwert und Fortschritt liegen in `localStorage` (`tramdd.story`). Die Schichten sind Abschnitte der echten Linien; Wetter, Uhrzeit und
 Fahrzeug sind vorgegeben, alle anderen Einstellungen bleiben unverändert. **R** startet die
-laufende Schicht neu, **Esc** schließt Kapitelauswahl oder Briefing.
+laufende Schicht neu, **Esc** schließt Kapitelauswahl oder Briefing. Nach der letzten Schicht
+kannst du mit **EINRÜCKEN** noch in den Betriebshof fahren und den Wagen abrüsten.
 
 ## Spiel (game.html)
 
@@ -216,8 +217,28 @@ echten OSM-Gleisen mit `python3 tools/geo/single_track.py` (schreibt `single` in
 - **Rampe**: an nicht barrierefreien Haltestellen fragt das Spiel beim Öffnen nach der Rampe
   (+10, mehr Zustimmung); ohne Rampe bleiben Fahrgäste draußen.
 - **Ansagen im Dresdner Stil** (Startbild oder TON-Knopf): Beim Anfahren spricht eine deutsche Frauenstimme – wie in den DVB-Bahnen – „Nächste Haltestelle: …“ mit den echten Umstiegshinweisen („Umsteigemöglichkeiten zu den Linien …“, am Hauptbahnhof „Übergang zum Fern- und Regionalverkehr“, bei S-Bahnhöfen „Übergang zur S-Bahn“); am Endhalt folgt „Endhaltestelle. Bitte alle aussteigen.“ Die Texte kommen zur Laufzeit aus der Browser-Sprachsynthese, weil Originalaufnahmen der DVB nicht frei verfügbar sind (die DVB nutzt seit 2020 selbst Sprachsynthese).
-- **Entscheidungen**: Bei Vorfällen wie einem ohnmächtigen Fahrgast hält das Spiel an und bietet
-  zwei Wege an (z. B. Notruf +60 oder weiterfahren) – mit Folgen für Punkte und Stimmung.
+- **Entscheidungen**: Bei Vorfällen hält das Spiel an und bietet zwei Wege an – ohnmächtiger
+  Fahrgast (Notruf +60 oder weiterfahren), Fundsache (abgeben +50 oder einstecken), Schwarzfahrer
+  (lösen lassen +30 oder raussetzen), Kind ohne Begleitung (Leitstelle rufen +60 oder aussteigen
+  lassen) und Andrang an der Tür (warten +30 oder sofort schließen) – mit Folgen für Punkte und
+  Stimmung.
+- **Anschlusssicherung**: An bis zu drei Haltestellen je Linie bittet die Leitstelle, auf eine
+  Anschlusslinie zu warten. Der Chip oben zeigt die Wartezeit; mit offenen Türen am Bahnsteig
+  stehen bleiben, bis sie abläuft (+60, +5 Stimmung, zählt für Aufträge). Vorbeifahren oder mit
+  geschlossenen Türen weiterfahren kostet 30 Punkte und 5 Stimmung.
+- **Veranstaltungsverkehr (Andrang)**: Im Startbild unter **Andrang** wählbar: AUTO, AUS, STADION
+  (Heimspiel am Rudolf-Harbig-Stadion) oder MARKT (Altmarkt). Bei Andrang warten an den
+  betroffenen Halten deutlich mehr Fahrgäste, es stehen Fahnen, Fans oder Marktstände am Gleis,
+  die Ansage weist darauf hin, und ein bedienter Andrang-Halt gibt +60 und Stimmung. Fällt ein
+  solcher Halt aus, sinkt die Stimmung.
+- **Tagesaufträge**: Jede freie Fahrt stellt drei wechselnde Aufträge (z. B. 3× klingeln, einmal
+  sanden, Anschluss halten, kein Rotlicht, alle Halte pünktlich, Stimmung ≥ 75). Sie stehen in der
+  Auftragszeile unter der Kopfzeile, haken sich mit Fortschritt ab und bringen am Ende Extrapunkte.
+- **Einrückfahrt**: Am Ende der Linie hältst du am Betriebshof, schließt die Türen und rüstest den
+  Wagen in drei Schritten ab (Fahrschalter 0, Türen verriegeln, Strom aus) – dafür gibt es +20.
+- **Atmosphäre**: Die eigene Bahn trägt vorn auf dem Dach eine Zielanzeige mit Linie und Ziel; bei
+  Regen laufen Fahrgäste mit Schirmen, auf der Straße stehen Pfützen mit Spritzern; bei Schnee
+  liegen Kappen auf Dächern, Bäumen und parkenden Autos.
 - **Karriere**: Punkte, Fahrten und Bestwerte je Linie werden in `localStorage` gespeichert, Level
   steigen alle 2500 Punkte, ab 3000 ist der Tatra frei. **STATISTIK** im Startbild zeigt Level,
   Punkte, die Bestwerte aller zwölf Linien und den Stand der Geschichte; **FORTSCHRITT LÖSCHEN**

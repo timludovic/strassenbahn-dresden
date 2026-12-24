@@ -27,21 +27,32 @@ Embed: **1280 × 720** oder *fullscreen*.
 **Titel:** Straßenbahn Dresden – Der Simulator
 
 **Kurzbeschreibung:** Zwölf Dresdner Straßenbahnlinien auf echtem Gleisnetz: Fahrplan, Sifa,
-Weichen, Rangieren, Wetter, Fahrgäste – Pixelart im Querformat mit Karriere und der Geschichte
-„Sechs Schichten“.
+Weichen, Rangieren, Wetter, Fahrgäste, Anschlusssicherung, Tagesaufträge und Einrückfahrt –
+Pixelart im Querformat mit Karriere und der Geschichte „Sechs Schichten“.
 
 **Beschreibung:**
 > **Geschichte „Sechs Schichten“:** sechs kurze, zusammenhängende Schichten mit Briefing,
 > Funksprüchen und Zielvorgaben – vom ersten Tag in Prohlis über Regen, Hitze und Nachtfahrt
 > bis zur letzten Fahrt an Heiligabend. Gewertet wird eine Schicht, wenn alle vorgesehenen
 > Halte bedient sind und kein Unfall passiert; Fortschritt und Bestwerte werden gespeichert,
-> jede geschaffte Schicht schaltet die nächste frei.
+> jede geschaffte Schicht schaltet die nächste frei. Nach der letzten Schicht fährst du auf
+> Wunsch noch als Einrückfahrt in den Betriebshof und rüstest den Wagen ab.
 >
 > Alle Linien 1–4 und 6–13, jede auf ihrem echten Gleisverlauf: 12 bis 33 km, 26 bis 66 Halte.
 >
 > **Garage und Designs:** acht Anstriche für die eigene Bahn – DVB Gelb, Linienfarbe, Elfenbein-Rot,
 > Elbflorenz, Nachtlinie, Weihnachtsbahn, Silberpfeil und Elbtal Grün – mit Vorschau, sofort
 > sichtbar auch bei Doppeltraktion und dauerhaft gespeichert.
+>
+> **Anschlusssicherung:** Die Leitstelle bittet an bis zu drei Halten je Linie, auf eine
+> Anschlusslinie zu warten – mit offenen Türen stehen bleiben, bis die Wartezeit abläuft (+60),
+> vorbeifahren kostet Punkte und Stimmung. **Tagesaufträge:** drei wechselnde Aufträge je Fahrt
+> (klingeln, sanden, Anschluss halten, kein Rotlicht, pünktlich, Stimmung) bringen Extrapunkte.
+> **Veranstaltungsverkehr:** Andrang per Startbild auf AUTO, AUS, STADION oder MARKT stellen –
+> mehr Fahrgäste, Fahnen und Marktstände an den betroffenen Halten, +60 für jeden bedienten
+> Andrang-Halt. **Einrückfahrt:** am Betriebshof Türen schließen und den Wagen in drei Schritten
+> abrüsten (Fahrschalter 0, Türen verriegeln, Strom aus). **Atmosphäre:** Zielanzeige auf dem Dach,
+> Schirme im Regen, Pfützen mit Spritzern und Schneekappen auf Dächern, Bäumen und Autos.
 >
 > **Lebendige Karte:** Dächer mit First und Gauben, Schlagschatten, cremefarbene Bürgersteige,
 > Fahrbahnmarkierungen, Straßen-, Park- und Hofbäume, Wiesen mit Gras und Blumen, parkende Autos
@@ -95,7 +106,8 @@ Weichen, Rangieren, Wetter, Fahrgäste – Pixelart im Querformat mit Karriere u
 > warten und schlendern; mehr Weichen und mehr Gegenbahnen sorgen für Betrieb.
 >
 > Wetter und Tageszeit (Sonne, Regen, Schnee, Laub, Nebel, Nacht mit Scheinwerfer), Fahrgaststimmung,
-> Rollstuhlrampe, Ansagen und Entscheidungen bei Vorfällen. Doppeltraktion auf Wunsch.
+> Rollstuhlrampe, Ansagen und Entscheidungen bei Vorfällen (ohnmächtiger Fahrgast, Fundsache,
+> Schwarzfahrer, Kind ohne Begleitung, Andrang an der Tür). Doppeltraktion auf Wunsch.
 >
 > **Ansagen im Dresdner Stil:** Beim Anfahren spricht eine deutsche Frauenstimme „Nächste
 > Haltestelle: …“ mit Umstiegshinweisen („Umsteigemöglichkeiten zu den Linien …“, am Hauptbahnhof

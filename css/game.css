@@ -233,11 +233,19 @@ kbd{background:#1b242c;border:1px solid #3a4854;border-bottom-width:2px;padding:
 #bar .brow3 #storyBeat b{color:#9fc6ff;font-size:6px;letter-spacing:.4px;margin-right:3px}
 #bar .brow3 #storyBeat i{font-style:normal}
 #bar .brow3 #storyGoal{flex:0 0 auto;max-width:52%;text-align:right}
+#taskRow #taskList{display:flex;align-items:center;gap:8px;flex:1;min-width:0;overflow:hidden}
+#taskRow #taskList span{font-size:6.5px;color:#cddae4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#taskRow #taskList span.done{color:#a9f5bf}
+#taskRow #taskList span.failed{color:#ffb3a5;text-decoration:line-through}
 #stage.short #bar .brow3.hasBeat #storyGoal{display:none}
 #msg.story{border-color:#7fb2ff;color:#dfeaff}
 #bar.story ~ #toast{top:70px}
 #bar.story ~ #msg{top:94px}
+#bar:has(#taskRow:not(.hidden)) ~ #msg{top:76px}
+#bar:has(#taskRow:not(.hidden)) ~ #toast{top:74px}
 #stage.short #bar.story ~ #msg{top:94px}
+#stage.short #bar:has(#taskRow:not(.hidden)) ~ #msg{top:74px}
+#stage.short #bar:has(#taskRow:not(.hidden)) ~ #toast{top:72px}
 #bar.story ~ #crossHint{top:120px}
 #bar.story ~ #carHint{top:144px}
 #stage.short #bar.story ~ #crossHint{top:112px}

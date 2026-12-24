@@ -80,10 +80,11 @@
   }
 
   /* --------------------------------------------------- Einstellungen */
-  const DEF_SET = { weather: 'sun', night: false, double: false, cam: 0, voice: false, sfx: true, sifa: true, skin: 'dvb' };
+  const DEF_SET = { weather: 'sun', night: false, double: false, cam: 0, voice: false, sfx: true, sifa: true, skin: 'dvb', event: 'auto' };
   let SET = { ...DEF_SET };
   try { Object.assign(SET, JSON.parse(localStorage.getItem('tramdd.set') || '{}')); } catch (e) {}
   if (!SKINS.some(s => s.id === SET.skin)) SET.skin = 'dvb';
+  if (!['auto', 'off', 'stadion', 'markt'].includes(SET.event)) SET.event = 'auto';
   function saveSet() {
     /* Waehrend einer Geschichte duerfen Wetter, Nacht und Doppeltraktion
        nicht aus dem Kapitel in die freie Fahrt ueberschwappen. Kamera und
@@ -117,6 +118,9 @@
     mot: 40, motMax: 40, motCut: false, motWarnT: 0, motTrips: 0, carHitT: 0,
     car: [], carT: [], carPen: [], walkers: [], tut: null,
     story: null, planBase: null, ann: null, spotted: new Set(), lmQueue: [], lmCur: null, lmT: 0, lmGap: 0,
+    conn: null, connHeld: 0, connMissed: 0, eventServed: 0, tasks: [],
+    stats: { bells: 0, sand: 0, conn: 0, late: 0, missed: 0, badDoors: 0, reds: 0 },
+    depotRun: false, depotWarnT: 0, abgeruestet: false, finalIdleT: 0, finalHinted: false,
   };
   const keys = new Set();
   const LEV = { val: 0, thr: 0, brk: 0 };
@@ -129,6 +133,7 @@
   let bedSegs = [], railSegs = [], mapPts = [], bounds = null;
   let landmarks = [], landmarksNear = [], streetLamps = [];
   let greenery = [], parkedCars = [], ambientWalkers = [];
+  let lineEvent = null;
 
   /* ---------------------------------------------------------------- Zufall */
   function hashStr(s) {
@@ -156,7 +161,50 @@
     oncoming = []; ai = []; incidents = []; crossers = []; bedSegs = []; railSegs = [];
     streetCars = []; roadPaths = []; crossings = []; S.walkers = [];
     landmarksNear = []; streetLamps = []; greenery = []; parkedCars = []; ambientWalkers = [];
-    mapPts = []; bounds = null; S.lat = 0; S.shunt = null;
+    mapPts = []; bounds = null; S.lat = 0; S.shunt = null; S.conn = null;
+    lineEvent = null;
+  }
+
+  /* Andrang durch Veranstaltungen: Heimspiel am Stadion oder Markt in der Altstadt. */
+  const EVENTS = {
+    stadion: { label: 'STADION', title: 'Heimspiel im Rudolf-Harbig-Stadion', mult: 3, add: 4 },
+    markt: { label: 'MARKT', title: 'Markt in der Altstadt', mult: 2, add: 3 },
+  };
+  function computeEvent() {
+    const mode = SET.event || 'auto';
+    if (mode === 'off') return null;
+    const inner = st => !st.skip && st.idx > 0 && st.idx < stops.length - 1;
+    const markt = stops.filter(st => inner(st) &&
+      /Altmarkt|Postplatz|Pirnaischer Platz|Neustädter Markt|Theaterplatz/i.test(st.name)).slice(0, 3);
+    const slm = landmarks.find(l => l.id === 'rudolf_harbig_stadion');
+    let stad = [];
+    if (slm) {
+      stad = stops.filter(inner)
+        .map(st => { const p = sample(st.s); return { st, d: Math.hypot(p.x - slm.x, p.y - slm.y) }; })
+        .filter(o => o.d <= 950).sort((a, b) => a.d - b.d).slice(0, 2).map(o => o.st);
+    }
+    let kind = null;
+    if (mode === 'stadion') kind = 'stadion';
+    else if (mode === 'markt') kind = 'markt';
+    else {
+      const rng = mulberry32(hashStr(S.lineId + '|event'));
+      kind = stad.length && rng() < 0.62 ? 'stadion' : markt.length ? 'markt' : stad.length ? 'stadion' : null;
+    }
+    if (!kind) return null;
+    const idxs = new Set((kind === 'stadion' ? stad : markt).map(st => st.idx));
+    if (!idxs.size) return null;
+    return { kind, label: EVENTS[kind].label, title: EVENTS[kind].title, mult: EVENTS[kind].mult, add: EVENTS[kind].add, idxs, count: idxs.size };
+  }
+  function applyEvent(enabled = !S.story) {
+    const ev = enabled ? computeEvent() : null;
+    lineEvent = ev;
+    for (const st of stops) {
+      const on = !!ev && ev.idxs.has(st.idx);
+      st.event = on ? ev.kind : null;
+      const bw = st.baseWait != null ? st.baseWait : st.wait0;
+      st.wait0 = st.skip ? 0 : on ? Math.max(ev.kind === 'stadion' ? 8 : 7, Math.round(bw * ev.mult) + ev.add) : bw;
+      st.extra = (st.baseExtra != null ? st.baseExtra : st.extra) + (on ? 2 : 0);
+    }
   }
 
   function buildPath(chain) {
@@ -372,8 +420,9 @@
       s: st.s, name: st.name, wait0: 1 + Math.floor(rng() * 5),
       stepFree: rng() < 0.68, plat: 24 + Math.round(rng() * 22),
       skip: false, served: false, missed: false, wait: 0, idx: i,
+      event: null, connLine: null, connWait: 0, connAsked: false,
     }));
-    for (const st of stops) st.wait = st.wait0;
+    for (const st of stops) { st.wait = st.wait0; st.baseWait = st.wait0; }
     stops.forEach((st, i) => {
       st.plan = Math.max(0, (st.s - startS) / 8.2 + i * 14);
       /* Deko am Bahnsteig: Fahrgastaufkommen, Poster, Radbuegel */
@@ -382,6 +431,7 @@
       st.walkSeed = h2() * 6.283;
       st.poster = Math.floor(h2() * 4);
       st.bike = h2() < 0.65;
+      st.baseExtra = st.extra;
     });
 
     /* Echte eingleisige Abschnitte aus den OSM-Gleisen (line.single) */
@@ -426,6 +476,7 @@
       st.wait = 0;
       sites.push({ s0: st.s - 60, s1: st.s + 60, skip: st.name });
     }
+    for (const st of stops) st.skip0 = st.skip;
 
     const onCount = Math.max(6, Math.min(18, Math.round(total / 1300)));
     for (let i = 0; i < onCount; i++) {
@@ -464,6 +515,32 @@
     if (!incidents.some(i => i.kind === 'choice') && incidents.length) {
       incidents[Math.floor(incidents.length / 2)].kind = 'choice';
     }
+
+    /* Anschlusssicherung: Halte mit Umstieg bekommen gelegentlich einen Anschlussauftrag */
+    const tf = stops.filter(st => !st.skip && st.idx > 0 && st.idx < stops.length - 2 &&
+      linesAtStop(st.name).some(id => id !== String(S.lineId)));
+    for (const st of tf) { st.connLine = null; st.connWait = 0; st.connAsked = false; }
+    const crng = mulberry32(hashStr(S.lineId + '|conn'));
+    let lastConnS = -1e9, connN = 0;
+    for (const st of tf) {
+      if (connN >= 3) break;
+      if (connN > 0 && st.s - lastConnS < 2200) continue;
+      if (connN > 0 && crng() > 0.78) continue;
+      const others = linesAtStop(st.name).filter(id => id !== String(S.lineId)).sort((a, b) => +a - +b);
+      st.connLine = pick(others, crng());
+      st.connWait = 8 + Math.round(crng() * 7);
+      connN++;
+      lastConnS = st.s;
+    }
+    if (tf.length && connN === 0) {
+      const st = tf[Math.floor(tf.length / 2)];
+      const others = linesAtStop(st.name).filter(id => id !== String(S.lineId));
+      st.connLine = pick(others, hashStr(st.name) / 4294967296);
+      st.connWait = 10;
+    }
+
+    applyEvent();
+    for (const st of stops) st.wait = st.wait0;
   }
 
   function buildTracks() {
@@ -1471,6 +1548,42 @@
     return { top, bot, cy: (top + bot) / 2, h: Math.max(34 * K, bot - top) };
   }
 
+  /* Pfützen mit Ringen bei Regen: an den Fahrbahnrändern entlang der Strecke */
+  function drawPuddles() {
+    if (SET.weather !== 'rain') return;
+    const s0 = S.s - 150, s1 = S.s + 150;
+    for (let s = Math.floor(s0 / 7) * 7; s < s1; s += 7) {
+      const k = Math.floor(s / 7);
+      const h = hash2(k, 17);
+      const h2 = hash2(k, 31), h3 = hash2(k, 53);
+      if (h < 0.34) {
+        /* Kleine Spritzer auf dem Boden */
+        const ph0 = (S.t * 2.2 + h3 * 5) % 1;
+        if (ph0 < 0.3) {
+          const sp = offsetPoint(s + h2 * 6, (h2 < 0.5 ? 1 : -1) * (1.2 + h3 * 6.5));
+          ctx.fillStyle = 'rgba(225,244,255,' + (0.75 * (1 - ph0 / 0.3)).toFixed(2) + ')';
+          ctx.fillRect(sp.x - 0.8, sp.y - 0.12, 1.6, 0.24);
+          ctx.fillRect(sp.x - 0.12, sp.y - 0.8, 0.24, 1.6);
+        }
+        continue;
+      }
+      const side = h2 < 0.5 ? 1 : -1;
+      const p = offsetPoint(s + h2 * 4, side * (TRACK_OFF + 3.6 + h3 * 4.0));
+      const len = 2.4 + h3 * 2.6, wid = 1.1 + h * 1.3;
+      rectAt(p.x, p.y, p.ang, len, wid, 'rgba(168,210,240,.52)');
+      rectAt(p.x, p.y, p.ang, len * 0.62, wid * 0.5, 'rgba(232,247,255,.72)');
+      const ph = (S.t * 1.25 + h3 * 3) % 1;
+      if (ph < 0.42) {
+        const r = 0.35 + ph * 1.5;
+        ctx.strokeStyle = 'rgba(232,248,255,' + (0.8 * (1 - ph / 0.42)).toFixed(2) + ')';
+        ctx.lineWidth = 0.18;
+        ctx.beginPath();
+        ctx.arc(p.x + (h2 - 0.5) * len * 0.5, p.y + (h - 0.5) * wid * 0.5, r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+  }
+
   /* Wiese mit hellen und dunklen Flecken und kleinen Grasbüscheln */
   function drawGround(x0, y0, x1, y1) {
     const cell = 12;
@@ -1503,6 +1616,7 @@
      oder Innenhof für grössere Häuser. */
   function drawBuilding(it) {
     poly(it.p, it.col, it.edge, 0.8);
+    if (SET.weather === 'snow') poly(it.p, 'rgba(240,247,255,.55)', 'rgba(255,255,255,.72)', 0.5);
     if (!it.big) return;
     const p = it.p, cx = it.cx, cy = it.cy;
     ctx.save();
@@ -1541,6 +1655,17 @@
       ctx.fillStyle = it.roof;
       ctx.fillRect(cx - rw / 4, cy - rw / 4, rw / 2, rw / 2);
     }
+    if (SET.weather === 'snow') {
+      ctx.beginPath();
+      ctx.moveTo(cx + (p[0] - cx) * k, cy + (p[1] - cy) * k);
+      for (let i = 2; i < p.length; i += 2) ctx.lineTo(cx + (p[i] - cx) * k, cy + (p[i + 1] - cy) * k);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(238,246,255,.6)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,.85)';
+      ctx.lineWidth = 0.5;
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -1559,6 +1684,12 @@
     ctx.fillRect(x - m, y - m, m * 2, m * 2);
     ctx.fillStyle = light;
     ctx.fillRect(x - m * 0.6, y - m * 0.64, m * 0.78, m * 0.7);
+    if (SET.weather === 'snow') {
+      ctx.fillStyle = 'rgba(240,248,255,.82)';
+      ctx.fillRect(x - m * 0.86, y - rad + 0.05, m * 1.72, 0.6);
+      ctx.fillRect(x - m * 0.62, y - m * 0.98, m * 1.24, 0.5);
+      ctx.fillRect(x - m * 0.2, y - rad - 0.2, 0.6, 0.5);
+    }
     if (kind === 0 && seed > 0.88) {
       ctx.fillStyle = seed > 0.95 ? '#ffd24a' : '#ffd0e0';
       ctx.fillRect(x + m * 0.15, y - m * 0.1, 0.65, 0.65);
@@ -1580,6 +1711,10 @@
       ctx.fillRect(-c.len * 0.16, -c.wid * 0.36, c.len * 0.34, c.wid * 0.72);
       ctx.fillStyle = 'rgba(255,255,255,.28)';
       ctx.fillRect(-c.len * 0.44, -c.wid * 0.33, c.len * 0.16, c.wid * 0.18);
+      if (SET.weather === 'snow') {
+        ctx.fillStyle = 'rgba(240,248,255,.68)';
+        ctx.fillRect(-c.len * 0.44, -c.wid / 2 + 0.12, c.len * 0.86, c.wid * 0.42);
+      }
       ctx.restore();
     }
   }
@@ -1652,6 +1787,7 @@
       ctx.stroke();
     }
     ctx.restore();
+    drawPuddles();
     /* Gebäude mit Schatten und Dachdetails */
     ctx.fillStyle = 'rgba(34,50,28,.26)';
     for (const it of near) if (it.k === 'b') {
@@ -1815,20 +1951,44 @@
           ctx.restore();
         }
         /* Zusaetzliche Wartende und eine Person, die am Bahnsteig auf und ab geht */
+        if (st.event === 'markt') {
+          for (let i = 0; i < 2; i++) {
+            const q = offsetPoint(st.s - 6 + i * 13, TRACK_OFF + 8.4);
+            rectAt(q.x, q.y, q.ang, 2.8, 1.8, '#7a4a2a', '#3d2412');
+            rectAt(q.x, q.y, q.ang, 3.0, 0.7, i % 2 ? '#f3ead8' : '#c8392f', '#5a2a20');
+            ctx.fillStyle = '#ffd24a';
+            ctx.fillRect(q.x - 0.3, q.y - 0.3, 0.6, 0.6);
+          }
+        } else if (st.event === 'stadion') {
+          for (let i = 0; i < 2; i++) {
+            const q = offsetPoint(st.s - 8 + i * 16, TRACK_OFF + 7.6);
+            ctx.save();
+            ctx.translate(q.x, q.y); ctx.rotate(q.ang);
+            ctx.fillStyle = '#262b31'; ctx.fillRect(-0.12, -1.3, 0.24, 2.6);
+            ctx.fillStyle = i % 2 ? '#f2cf1b' : '#17191d'; ctx.fillRect(0.12, -1.3, 1.7, 1.0);
+            ctx.fillStyle = i % 2 ? '#17191d' : '#f2cf1b'; ctx.fillRect(0.12, -0.55, 1.7, 0.25);
+            ctx.restore();
+          }
+        }
         for (let i = 0; i < (st.extra || 0); i++) {
           const q = offsetPoint(st.s - 1 + i * 1.7, TRACK_OFF + (i % 2 ? 3.25 : 4.75));
-          drawPersonAt(q.x, q.y, S.t * 1.8 + st.walkSeed + i,
-            ['#7a4b6b', '#3d6a58', '#6a5a2d', '#445b7a'][(i + (st.poster || 0)) & 3], false);
+          const ecols = st.event === 'stadion' ? ['#1a1c20', '#f2cf1b', '#2b2f36', '#e8c31e']
+            : st.event === 'markt' ? ['#a8383a', '#2f6f5a', '#b07a2c', '#4a5a8a']
+            : ['#7a4b6b', '#3d6a58', '#6a5a2d', '#445b7a'];
+          drawPersonAt(q.x, q.y, S.t * 1.8 + st.walkSeed + i, ecols[(i + (st.poster || 0)) & 3], false);
         }
         const wv = 0.5 + 0.5 * Math.sin(S.t * 0.42 + st.walkSeed);
         const wl = offsetPoint(st.s - 10 + wv * 20, TRACK_OFF + 3.15);
         drawPersonAt(wl.x, wl.y, S.t * 10 + st.walkSeed, '#d0d7de', false);
       }
 
-      const n = Math.min(8, st.wait + (S.boardStop === st ? S.board : 0));
+      const n = Math.min(st.event ? 10 : 8, st.wait + (S.boardStop === st ? S.board : 0));
+      const wcols = st.event === 'stadion' ? ['#17191d', '#f2cf1b', '#24272d', '#e8c31e']
+        : st.event === 'markt' ? ['#a8383a', '#2f6f5a', '#b07a2c', '#4a5a8a']
+        : ['#37506b', '#6b3750', '#4a5c37', '#5b4a2f'];
       for (let i = 0; i < n; i++) {
         const p = offsetPoint(st.s - 9 + (i % 6) * 2.3, TRACK_OFF + 3.9 + (i % 2) * 0.9);
-        drawPersonAt(p.x, p.y, S.t * 2.2 + i * 1.7, ['#37506b', '#6b3750', '#4a5c37', '#5b4a2f'][i % 4], false);
+        drawPersonAt(p.x, p.y, S.t * 2.2 + i * 1.7, wcols[i % 4], false);
       }
     }
   }
@@ -1849,6 +2009,16 @@
       ctx.fillRect(x + 0.55, y - 1.3, 0.3, 1.15);
       ctx.fillStyle = '#e3bd93';
       ctx.fillRect(x + 0.56, y - 1.58, 0.29, 0.3);
+    }
+    if (SET.weather === 'rain') {
+      const uc = ['#d94f4f', '#3f6fb0', '#e0b23a', '#7a5b8f', '#2f8f6a'][Math.abs(Math.round(x * 7 + y * 11)) % 5];
+      ctx.fillStyle = '#2b333b';
+      ctx.fillRect(x - 0.08, y - 2.45, 0.16, 0.95);
+      ctx.fillStyle = uc;
+      ctx.fillRect(x - 1.05, y - 2.56, 2.1, 0.42);
+      ctx.fillRect(x - 0.72, y - 2.9, 1.44, 0.38);
+      ctx.fillStyle = 'rgba(255,255,255,.28)';
+      ctx.fillRect(x - 0.55, y - 2.86, 0.5, 0.16);
     }
   }
 
@@ -2199,6 +2369,20 @@
     return c;
   }
 
+  function destLabel() {
+    if (S.depotRun) return String(S.lineId) + ' BETRIEBSHOF';
+    let name = '';
+    if (S.story && S.story.toName) name = S.story.toName;
+    else if (stops.length) name = stops[stops.length - 1].name;
+    let d = stopBase(name).split(',')[0].split('/')[0].trim();
+    d = d.replace(/\bStraße\b/g, 'Str.').replace(/\bPlatz\b/g, 'Pl.').replace(/\bBahnhof\b/g, 'Bhf.');
+    if (d.length > 13) {
+      const cut = d.slice(0, 13);
+      const sp = cut.lastIndexOf(' ');
+      d = sp > 3 ? cut.slice(0, sp) : d.slice(0, 12).replace(/[-.\s]+$/, '') + '.';
+    }
+    return String(S.lineId) + ' ' + d.toUpperCase();
+  }
   function drawTram(front, L, sec, color, dir, num, isPlayer, skin) {
     const secLen = (L - MOD_GAP * (sec - 1)) / sec;
     const vw = TRAM_W * 1.02;
@@ -2243,6 +2427,28 @@
     ctx.fillRect(0.05, -0.55, 0.5, 0.55);
     ctx.fillRect(0.05, 0.05, 0.5, 0.55);
     ctx.restore();
+
+    if (isPlayer && mods.length) {
+      const m = mods[0];
+      const sh = 0.95, sw = TRAM_W - 0.25;
+      const sx0 = m.len / 2 - 2.85;
+      ctx.save();
+      ctx.translate(m.x, m.y);
+      ctx.rotate(m.ang);
+      ctx.fillStyle = '#0d141b';
+      ctx.fillRect(sx0, -sw / 2, sh, sw);
+      ctx.strokeStyle = '#3b4853';
+      ctx.lineWidth = 0.12;
+      ctx.strokeRect(sx0, -sw / 2, sh, sw);
+      ctx.translate(sx0 + sh / 2, 0);
+      ctx.rotate(Math.PI / 2);
+      ctx.font = '800 ' + (sh * 0.72).toFixed(2) + 'px ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ffd24a';
+      ctx.fillText(destLabel(), 0, 0.05, sw - 0.2);
+      ctx.restore();
+    }
 
     if (isPlayer) {
       const lp = offsetPoint(front, TRACK_OFF * narrowFactor(front) + S.lat);
@@ -2782,9 +2988,10 @@
   function announceNext(st) {
     if (!st) return;
     const tr = transferText(st);
-    showMsg('Nächste Haltestelle: ' + st.name + (tr ? ' ·' + tr : ''));
-    S.msgT = Math.max(S.msgT, 5.5);
-    say('Nächste Haltestelle: ' + stopSpoken(st.name) + '.' + tr);
+    const ev = st.event ? (st.event === 'stadion' ? ' Achtung, großer Andrang zum Heimspiel.' : ' Achtung, großer Andrang zum Markt.') : '';
+    showMsg('Nächste Haltestelle: ' + st.name + (tr ? ' ·' + tr : '') + (st.event ? ' · Andrang' : ''));
+    S.msgT = Math.max(S.msgT, st.event ? 6.5 : 5.5);
+    say('Nächste Haltestelle: ' + stopSpoken(st.name) + '.' + tr + ev);
   }
   function nextRealStop() {
     for (const st of stops) {
@@ -2877,9 +3084,11 @@
     hit(987.8, t0 + 0.17);  /* dong */
   }
   function bell() {
+    if (S.decide) return;
     ringBell(1);
     if (S.tut) S.tut.belled = true;
     if (S.story && S.started) S.story.bells++;
+    if (S.started && !S.finished) S.stats.bells++;
     const crossed = clearCrossers();
     const cars = crossed.cars + clearStreetCars();
     const walkers = crossed.walkers;
@@ -2990,12 +3199,149 @@
     'Durchsage: Fundsache – ein Regenschirm wartet am Fahrerstand.',
   ];
 
+  /* Tagesaufträge: drei kleine Aufgaben je freier Fahrt */
+  const TASK_DEFS = [
+    { id: 'bell', label: '3× klingeln', kind: 'do', stat: 'bells', goal: 3, reward: 40 },
+    { id: 'sand', label: '1× sanden', kind: 'do', stat: 'sand', goal: 1, reward: 30 },
+    { id: 'conn', label: 'Anschluss halten', kind: 'do', stat: 'conn', goal: 1, reward: 50, need: () => stops.some(st => st.connLine) },
+    { id: 'red', label: 'Kein Rotlicht', kind: 'avoid', stat: 'reds', reward: 60 },
+    { id: 'punct', label: 'Alle Halte pünktlich', kind: 'avoid', stat: 'late', reward: 60 },
+    { id: 'stops', label: 'Keinen Halt verpassen', kind: 'avoid', stat: 'missed', reward: 50 },
+    { id: 'doors', label: 'Türen nur am Bahnsteig', kind: 'avoid', stat: 'badDoors', reward: 40 },
+    { id: 'mood', label: 'Stimmung ≥ 75', kind: 'end', stat: 'mood', goal: 75, reward: 50 },
+  ];
+  function setupTasks() {
+    S.tasks = [];
+    if (S.story || (S.tut && !S.tut.done) || S.depotRun) return;
+    const rng = mulberry32((hashStr(S.lineId + '|tasks') + (CAREER.trips || 0) * 7919) >>> 0);
+    const pool = TASK_DEFS.filter(d => !d.need || d.need());
+    while (pool.length && S.tasks.length < Math.min(3, pool.length)) {
+      const d = pool.splice(Math.floor(rng() * pool.length), 1)[0];
+      S.tasks.push({ id: d.id, label: d.label, reward: d.reward, kind: d.kind, stat: d.stat, goal: d.goal || 1, done: false, failed: false, progress: 0 });
+    }
+  }
+  function updateTaskProgress() {
+    for (const t of S.tasks) {
+      if (t.done || t.failed) continue;
+      if (t.kind === 'do') {
+        t.progress = Math.min(t.goal, S.stats[t.stat] || 0);
+        if (t.progress >= t.goal) {
+          t.done = true; S.score += t.reward;
+          toast('Auftrag erfüllt: ' + t.label + ' · +' + t.reward);
+        }
+      } else if (t.kind === 'avoid' && (S.stats[t.stat] || 0) > 0) {
+        t.failed = true;
+      }
+    }
+  }
+  function finishTasks() {
+    for (const t of S.tasks) {
+      if (t.done || t.failed) continue;
+      if (t.kind === 'avoid') { t.done = true; S.score += t.reward; }
+      else if (t.kind === 'end') {
+        const ok = t.stat === 'mood' ? S.mood >= t.goal : true;
+        if (ok) { t.done = true; S.score += t.reward; } else t.failed = true;
+      } else t.failed = true;
+    }
+  }
+
+  /* Entscheidungen bei Vorfällen: kurze Fragen mit zwei Wegen */
+  const CHOICES = [
+    { id: 'faint', title: 'Fahrgast ohnmächtig', sub: 'Was tut die Leitstelle?', opts: [
+      { label: 'NOTRUF', primary: true, run: () => { S.score += 60; S.mood = Math.min(100, S.mood + 8); S.t += 25; toast('Rettung gerufen · +60'); say('Rettungswagen angefordert.'); } },
+      { label: 'WEITERFAHREN', run: () => { S.score -= 40; S.mood = Math.max(0, S.mood - 15); toast('Weitergefahren · −40'); } },
+    ] },
+    { id: 'wallet', title: 'Fundsache im Wagen', sub: 'Ein Geldbeutel liegt auf dem Sitz. Was tust du?', opts: [
+      { label: 'ABGEBEN', primary: true, run: () => { S.score += 50; S.mood = Math.min(100, S.mood + 6); toast('Beim Fundbüro abgegeben · +50'); say('Fundsache gemeldet.'); } },
+      { label: 'EINSTECKEN', run: () => { S.score -= 60; S.mood = Math.max(0, S.mood - 12); toast('Geldbeutel eingesteckt · −60'); } },
+    ] },
+    { id: 'ticket', title: 'Fahrgast ohne Fahrschein', sub: 'Ein Fahrgast hat keinen gültigen Fahrschein.', opts: [
+      { label: 'LÖSEN LASSEN', primary: true, run: () => { S.score += 30; S.mood = Math.min(100, S.mood + 5); S.t += 8; toast('Fahrschein gelöst · +30'); } },
+      { label: 'RAUSSETZEN', run: () => { S.score -= 30; S.mood = Math.max(0, S.mood - 10); toast('Fahrgast rausgesetzt · −30'); } },
+    ] },
+    { id: 'child', title: 'Kind allein im Wagen', sub: 'Ein Kind sitzt allein und weiß nicht weiter.', opts: [
+      { label: 'LEITSTELLE RUFEN', primary: true, run: () => { S.score += 60; S.mood = Math.min(100, S.mood + 8); S.t += 20; toast('Leitstelle gerufen · +60'); say('Leitstelle informiert. Bitte warten.'); } },
+      { label: 'AUSSTEIGEN LASSEN', run: () => { S.score -= 40; S.mood = Math.max(0, S.mood - 12); toast('Allein aussteigen lassen · −40'); } },
+    ] },
+    { id: 'crowd', title: 'Andrang an der Tür', sub: 'Viele Fahrgäste drängen sich an der Tür. Was tust du?', opts: [
+      { label: 'WARTEN', primary: true, run: () => { S.score += 30; S.mood = Math.min(100, S.mood + 6); S.t += 12; toast('Gewartet · +30'); } },
+      { label: 'SOFORT SCHLIESSEN', run: () => { S.score -= 30; S.mood = Math.max(0, S.mood - 10); toast('Türen geschlossen · −30'); } },
+    ] },
+  ];
+  let lastChoiceId = null;
+  function showChoice(c) {
+    S.decide = { t: 0 };
+    ctxShow(c.title, c.sub, c.opts.map(o => ({ label: o.label, primary: !!o.primary, fn: o.run })), true);
+  }
+  function triggerChoice(id) {
+    if (id) {
+      const c = CHOICES.find(x => x.id === id);
+      if (c) { lastChoiceId = c.id; showChoice(c); return; }
+    }
+    let pool = CHOICES.filter(x => x.id !== lastChoiceId);
+    if (!pool.length) pool = CHOICES;
+    const c = pool[Math.floor(Math.random() * pool.length)];
+    lastChoiceId = c.id;
+    showChoice(c);
+  }
+
+  /* Anschlusssicherung: an großen Halten kurz auf eine verspätete Linie warten */
+  function updateConnection(dt) {
+    if ((S.tut && !S.tut.done) || S.depotRun) return;
+    if (!S.conn) {
+      for (const st of stops) {
+        if (st.connAsked || st.skip || st.served || !st.connLine) continue;
+        if (S.story && st.s > S.story.toS - 2) continue;
+        const gap = st.s - S.s;
+        if (gap > 30 && gap < 280) {
+          st.connAsked = true;
+          S.conn = { st, line: st.connLine, need: st.connWait, left: st.connWait };
+          showMsg('Leitstelle: Anschluss zur Linie ' + st.connLine + ' – bitte ' + st.connWait + ' s am Halt warten.', 'story');
+          S.msgT = Math.max(S.msgT, 6);
+          say('Achtung, Anschluss zur Linie ' + st.connLine + '. Bitte am Halt warten.');
+          break;
+        }
+      }
+    }
+    const c = S.conn;
+    if (!c) return;
+    const st = c.st;
+    const waiting = st.served && S.v < 0.3 && S.doors > 0.5;
+    if (waiting) {
+      c.left = Math.max(0, c.left - dt);
+      if (c.left <= 0) {
+        S.conn = null;
+        S.connHeld++;
+        S.stats.conn++;
+        S.score += 60; S.mood = Math.min(100, S.mood + 5);
+        toast('Anschluss gehalten · +60');
+        showMsg('Anschluss zur Linie ' + c.line + ' hergestellt. Weiterfahrt.', 'good');
+        say('Anschluss hergestellt.');
+        return;
+      }
+    }
+    const passed = S.s - tlen() > st.s + 14;
+    const leftEarly = st.served && !waiting && S.doors < 0.05 && S.v > 0.8;
+    if (passed || leftEarly) {
+      S.conn = null;
+      S.connMissed++;
+      S.score -= 30; S.mood = Math.max(0, S.mood - 5);
+      toast('Anschluss verpasst · −30');
+      showMsg('Anschluss zur Linie ' + c.line + ' verpasst.', 'bad');
+    }
+  }
+
   function updateHud() {
     if (!line) return;
     const nxt = nextStop();
-    $('nextStop').textContent = nxt ? nxt.name : (S.story ? 'Ziel: ' + S.story.toName : 'Betriebshof');
-    $('nextDist').textContent = nxt ? Math.max(0, Math.round(nxt.s - S.s)) + ' m'
-      : (S.story ? Math.max(0, Math.round(S.story.toS - S.s)) + ' m' : 'Ende');
+    if (S.depotRun) {
+      $('nextStop').textContent = 'Betriebshof';
+      $('nextDist').textContent = Math.max(0, Math.round(total - S.s)) + ' m';
+    } else {
+      $('nextStop').textContent = nxt ? nxt.name : (S.story ? 'Ziel: ' + S.story.toName : 'Betriebshof');
+      $('nextDist').textContent = nxt ? Math.max(0, Math.round(nxt.s - S.s)) + ' m'
+        : (S.story ? Math.max(0, Math.round(S.story.toS - S.s)) + ' m' : Math.max(0, Math.round(total - S.s)) + ' m');
+    }
 
     $('bar').classList.toggle('story', !!S.story && !S.story.done);
     const storyRow = $('storyRow');
@@ -3012,6 +3358,23 @@
     } else {
       storyRow.classList.add('hidden');
       clearStoryBeat();
+    }
+    const taskRow = $('taskRow'), taskList = $('taskList');
+    const showTasks = !!S.tasks.length && S.started && !S.story && !S.depotRun && !S.finished && !(S.tut && !S.tut.done);
+    if (taskRow) {
+      taskRow.classList.toggle('hidden', !showTasks);
+      if (showTasks) {
+        while (taskList.children.length < S.tasks.length) taskList.appendChild(document.createElement('span'));
+        while (taskList.children.length > S.tasks.length) taskList.removeChild(taskList.lastChild);
+        S.tasks.forEach((t, i) => {
+          const el = taskList.children[i];
+          const prog = t.kind === 'do' ? ' ' + (t.done ? t.goal : t.progress) + '/' + t.goal : '';
+          const txt = (t.done ? '✓ ' : t.failed ? '✕ ' : '○ ') + t.label + prog;
+          if (el.textContent !== txt) el.textContent = txt;
+          const cls = t.done ? 'done' : t.failed ? 'failed' : '';
+          if (el.className !== cls) el.className = cls;
+        });
+      }
     }
     const kmh = Math.round(S.v * 3.6);
     $('speed').textContent = kmh;
@@ -3030,6 +3393,13 @@
     const d = planDelta();
     $('planChip').textContent = planTxt(d);
     $('planChip').className = 'chip ' + (Math.abs(d) <= 25 ? 'ok' : Math.abs(d) <= 60 ? 'warn' : 'bad');
+    const cc = S.conn, connChip = $('connChip');
+    if (connChip) {
+      if (cc) {
+        connChip.textContent = 'ANSCHLUSS ' + cc.line + ' · ' + Math.ceil(cc.left) + ' s';
+        connChip.className = 'chip ' + (cc.left <= 5 ? 'bad' : 'warn');
+      } else connChip.className = 'chip warn hidden';
+    }
 
     const st = stopsAt();
     const open = S.doors > 0.5;
@@ -3172,6 +3542,9 @@
     if (T.step >= TUT.length) {
       T.done = true;
       S.score += 200;
+      setupTasks();
+      applyEvent(true);
+      updateHud();
       toast('Fahrschule bestanden · +200');
       showMsg('Fahrschule bestanden! Ab jetzt frei fahren.', 'good');
       say('Fahrschule bestanden. Gute Fahrt.');
@@ -3186,9 +3559,12 @@
     await restoreStorySet();
     reset();
     S.tut = { step: 0, belled: false, sifa: false, opened: false, switched: false, done: false };
+    S.tasks = []; applyEvent(false);
+    for (const st of stops) st.wait = st.skip ? 0 : st.wait0;
     $('start').classList.add('hidden');
     S.started = true; S.prevS = S.s; S.crossT = 30;
     toast('Fahrschule · Anfahren');
+    updateHud();
     showTut();
     if (SET.voice) say('Fahrschule. Bitte anfahren.');
   }
@@ -3599,8 +3975,13 @@
     S.mood = 70; S.sifa = SIFA_MAX; S.sifaDead = false; S.tut = null;
     S.lat = 0; S.shunt = null; S.rampDown = false; S.walkers = [];
     S.board = 0; S.alight = 0; S.boardStop = null;
+    S.tasks = []; S.stats = { bells: 0, sand: 0, conn: 0, late: 0, missed: 0, badDoors: 0, reds: 0 };
+    S.conn = null; S.connHeld = 0; S.connMissed = 0; S.eventServed = 0;
+    S.depotRun = false; S.depotWarnT = 0; S.abgeruestet = false; S.finalIdleT = 0; S.finalHinted = false;
+    applyEvent(false);
     crossers = [];
     for (const st of stops) {
+      st.connAsked = false;
       st.served = st.s <= from.s + 1;
       st.missed = false;
       st.wait = st.skip ? 0 : st.wait0;
@@ -3767,10 +4148,59 @@
         : [['Berger', 'Kurs ' + st.ch.line + ', du hast das Ziel verpasst. Die Schicht zählt nicht. Nochmal, von vorn.']]);
     $('btnNextChapter').textContent = !completed ? 'NOCHMAL' : nxt ? 'WEITER · KAP. ' + nxt.no : 'ZUR GESCHICHTE';
     $('btnToStory').textContent = 'KAPITEL';
+    $('btnDepot').classList.toggle('hidden', !(completed && !nxt));
     $('storyEnd').classList.remove('hidden');
     $('storyRow').classList.add('hidden');
     updateHud();
     if (completed) toast('Schicht geschafft · +' + bonus); else toast('Schicht nicht gewertet');
+  }
+
+  /* Abschluss der Geschichte: nach der letzten Schicht den Wagen einrücken */
+  function startStoryDepot() {
+    const st = S.story;
+    if (!st || !st.arrived) return;
+    ctxHide();
+    $('storyEnd').classList.add('hidden');
+    $('end').classList.add('hidden');
+    $('storyRow').classList.add('hidden');
+    clearStoryBeat();
+    S.depotRun = true;
+    st.done = true;
+    S.finished = false; S.started = true; S.paused = false;
+    S.v = 0; S.score = 0; S.t = 0; S.pax = Math.max(12, S.pax); S.mood = 70;
+    S.s = Math.max(40, total - 175); S.prevS = S.s;
+    for (const stp of stops) { stp.served = true; stp.skip = true; stp.wait = 0; stp.missed = false; stp.connAsked = true; }
+    S.conn = null; S.connHeld = 0; S.connMissed = 0; S.eventServed = 0;
+    S.tasks = []; S.stats = { bells: 0, sand: 0, conn: 0, late: 0, missed: 0, badDoors: 0, reds: 0 };
+    S.inc = null; S.shunt = null; S.lat = 0; S.rampDown = false; S.tut = null;
+    S.finalIdleT = 0; S.finalHinted = false; S.missT = 0; S.contactCd = 0;
+    for (const nz of narrows) { nz.waited = false; nz.cleared = false; nz.warned = false; }
+    for (const sw of switches) { sw.set = sw.set0; sw.scored = false; sw.penalized = false; }
+    S.doors = 0; S.doorTarget = 0; S.carPen.fill(false);
+    S.car.fill(0); S.carT.fill(0); S.board = 0; S.alight = 0; S.boardStop = null; S.walkers = [];
+    S.abgeruestet = false; S.depotWarnT = 0; S.sand = 0; S.sandCd = 0; S.sifa = SIFA_MAX; S.sifaDead = false;
+    S.mot = ambientTemp(); S.motMax = S.mot; S.motCut = false; S.motWarnT = 0;
+    LEV.val = LEV.thr = LEV.brk = 0; paintLever();
+    for (const inc of incidents) inc.done = true;
+    applyEvent(false);
+    lineEvent = null;
+    resetLandmarks();
+    S.planBase = planAt(S.s); S.ann = null;
+    S.camAng = sample(Math.max(0, S.s - tlen() / 2)).ang;
+    applyZoom();
+    toast('Einrückfahrt · Wagen in den Betriebshof bringen');
+    showMsg('Letzte Fahrt: Kurs ' + S.lineId + ' einrücken und im Betriebshof abrüsten.', 'story');
+    updateHud();
+    resize();
+  }
+  async function again() {
+    if (S.depotRun) {
+      S.depotRun = false; S.story = null;
+      reset();
+      await restoreStorySet();
+      return;
+    }
+    reset();
   }
 
   function ctxShow(title, sub, buttons, modal) {
@@ -3811,10 +4241,16 @@
     const mt0 = ambientTemp();
     S.mot = mt0; S.motMax = mt0; S.motCut = false; S.motWarnT = 0; S.motTrips = 0; S.carHitT = 0;
     S.story = null; S.planBase = planAt(S.s); S.ann = null;
+    S.depotRun = false; S.depotWarnT = 0; S.abgeruestet = false; S.finalIdleT = 0; S.finalHinted = false;
+    S.conn = null; S.connHeld = 0; S.connMissed = 0; S.eventServed = 0;
+    S.stats = { bells: 0, sand: 0, conn: 0, late: 0, missed: 0, badDoors: 0, reds: 0 };
+    for (const st of stops) if (st.skip0 != null) st.skip = st.skip0;
+    applyEvent(true);
     crossers = [];
     LEV.val = LEV.thr = LEV.brk = 0; paintLever();
     S.camAng = sample(S.s - tlen() / 2).ang;
     for (const st of stops) {
+      st.connAsked = false;
       st.wait = st.wait0; st.served = false; st.missed = false; st.wait = st.skip ? 0 : st.wait;
       if (st.s < S.s - 1) st.served = true;
     }
@@ -3825,6 +4261,7 @@
     for (const inc of incidents) inc.done = false;
     for (const g of signals) { g.prio = false; g.prioT = 0; }
     resetLandmarks();
+    setupTasks();
     ctxHide();
     $('end').classList.add('hidden');
     $('tut').classList.add('hidden');
@@ -3863,7 +4300,14 @@
     const d = planDelta();
     const onTime = Math.abs(d) <= 25;
     if (onTime) S.score += 30;
-    toast('Halt ' + st.name + ' · +100' + (onTime ? ' · pünktlich +30' : ''));
+    else if (S.started) S.stats.late++;
+    let tt = 'Halt ' + st.name + ' · +100' + (onTime ? ' · pünktlich +30' : '');
+    if (st.event && !S.story) {
+      S.score += 60; S.mood = Math.min(100, S.mood + 3);
+      S.eventServed = (S.eventServed || 0) + 1;
+      tt += ' · Andrang +60';
+    }
+    toast(tt);
     /* Die Ansage kommt beim Anfahren (siehe update), am Endhalt sofort. */
     const rawNext = nextStop();
     if (rawNext && rawNext.skip) showMsg('Nächster Halt entfällt: ' + rawNext.name);
@@ -3872,7 +4316,10 @@
     else {
       S.ann = null;
       /* In der Geschichte ist der Einstieg in ein Kapitel kein Linien-Endhalt. */
-      if (!S.story && S.voice) say('Endhaltestelle. Bitte alle aussteigen.');
+      if (!S.story) {
+        showMsg('Endhaltestelle. Türen schließen, dann Wagen im Betriebshof abrüsten.', 'story');
+        if (SET.voice) say('Endhaltestelle. Bitte alle aussteigen.');
+      }
     }
   }
 
@@ -3948,11 +4395,7 @@
       toast('Falschparker auf dem Gleis');
       showMsg('ZWISCHENFALL: Falschparker – anhalten und warten', 'bad');
     } else if (inc.kind === 'choice') {
-      S.decide = { t: 0 };
-      ctxShow('Fahrgast ohnmächtig', 'Was tut die Leitstelle?', [
-        { label: 'NOTRUF', primary: true, fn: () => { S.score += 60; S.mood = Math.min(100, S.mood + 8); S.t += 25; toast('Rettung gerufen · +60'); say('Rettungswagen angefordert.'); } },
-        { label: 'WEITERFAHREN', fn: () => { S.score -= 40; S.mood = Math.max(0, S.mood - 15); toast('Weitergefahren · −40'); } },
-      ], true);
+      triggerChoice();
     } else {
       S.inc = { kind: 'text', t: 0 };
       showMsg('ZWISCHENFALL: ' + pick(INC_TEXTS, Math.random()), 'bad');
@@ -4168,6 +4611,7 @@
     if (S.sandCd > 0) S.sandCd -= dt;
     if (S.motWarnT > 0) S.motWarnT -= dt;
     if (S.carHitT > 0) S.carHitT -= dt;
+    if (S.depotWarnT > 0) S.depotWarnT -= dt;
 
     updateCrossers(dt);
     updateLandmarks();
@@ -4256,6 +4700,8 @@
 
     const st = stopAtPlatform();
     if (st && S.v < 0.25 && anyOpenCarOnPlatform(st)) serveStop(st);
+    updateConnection(dt);
+    updateTaskProgress();
     /* Ansage beim Anfahren: „Nächste Haltestelle …“ */
     if (S.v > 0.6 && S.s > S.prevS) {
       if (!S.ann) {
@@ -4319,6 +4765,7 @@
         const asp = signalAspect(g);
         if (asp === 'halt' && S.signalFail <= 0) {
           if (S.story) S.story.reds++;
+          S.stats.reds++;
           S.score -= 50; S.fines++;
           S.mood = Math.max(0, S.mood - 4);
           toast('Rotlicht überfahren · −50');
@@ -4407,8 +4854,9 @@
         /* Erst wenn der ganze Zug am Bahnsteig vorbei ist. */
         if (S.s - tlen() > stop.s + 12) {
           stop.missed = true;
-          toast('Halt verpasst: ' + stop.name);
-          S.mood = Math.max(0, S.mood - 3);
+          if (S.started) S.stats.missed++;
+          toast('Halt verpasst: ' + stop.name + (stop.event && !S.story ? ' · Andrang verpasst' : ''));
+          S.mood = Math.max(0, S.mood - (stop.event && !S.story ? 9 : 3));
         }
       }
     }
@@ -4416,11 +4864,65 @@
     if (S.pax > 0 && Math.random() < dt * 0.05) S.mood = Math.min(100, S.mood + 0.4);
     S.mood = Math.max(0, Math.min(100, S.mood));
 
-    if (!S.story && S.s >= total - 1 && S.v < 0.1) finish();
+    if (S.depotRun) {
+      if (S.s >= total - 4 && S.v < 0.1) tryDepot();
+    } else if (!S.story && S.s >= total - 4 && S.v < 0.1) {
+      const fin = finalStopOf();
+      const cleared = !fin || fin.served || S.s > fin.s + 14;
+      if (cleared) { S.finalIdleT = 0; tryDepot(); }
+      else if (S.doors < 0.02 && S.board === 0 && S.alight === 0 && !S.rampDown) {
+        S.finalIdleT += dt;
+        if (S.finalIdleT >= 1.2 && !S.finalHinted) {
+          S.finalHinted = true;
+          toast('Letzter Halt – Türen öffnen, danach abrüsten');
+        }
+        if (S.finalIdleT >= 4) { S.finalIdleT = 0; tryDepot(); }
+      } else S.finalIdleT = 0;
+    } else S.finalIdleT = 0;
+  }
+
+  function finalStopOf() {
+    for (let i = stops.length - 1; i >= 0; i--) if (!stops[i].skip) return stops[i];
+    return null;
+  }
+  function tryDepot() {
+    if (S.finished || S.decide || (S.ctx && S.ctx.modal)) return;
+    const closed = S.doors < 0.02 && S.board === 0 && S.alight === 0 && !S.rampDown;
+    if (!closed) {
+      const fin = S.depotRun ? null : finalStopOf();
+      const inFin = !!fin && S.s >= fin.s - 4 && S.s <= fin.s + 14;
+      if (inFin || S.board > 0 || S.alight > 0) return;
+      if (S.depotWarnT <= 0) { S.depotWarnT = 2.5; toast('Türen schließen zum Abrüsten'); }
+      return;
+    }
+    depotStep(1);
+  }
+  function depotStep(n) {
+    S.decide = { t: 0 };
+    if (n === 1) {
+      ctxShow('Betriebshof · Abrüsten 1/3', 'Fahrschalter auf 0 stellen.', [
+        { label: 'FAHRSCHALTER 0', primary: true, fn: () => { LEV.val = LEV.thr = LEV.brk = 0; paintLever(); toast('Fahrschalter auf 0'); depotStep(2); } },
+      ], true);
+    } else if (n === 2) {
+      ctxShow('Betriebshof · Abrüsten 2/3', 'Türen verriegeln und Rampe prüfen.', [
+        { label: 'TÜREN VERRIEGELN', primary: true, fn: () => { toast('Türen verriegelt'); depotStep(3); } },
+      ], true);
+    } else {
+      ctxShow('Betriebshof · Abrüsten 3/3', 'Strom abschalten und Wagen abstellen.', [
+        { label: 'STROM AUS', primary: true, fn: () => { S.abgeruestet = true; S.score += 20; toast('Abgerüstet · +20'); finish(); } },
+      ], true);
+    }
   }
 
   function finish() {
     S.finished = true;
+    if (S.depotRun) {
+      $('endText').textContent = 'Einrückfahrt abgeschlossen · Wagen im Betriebshof abgerüstet und abgestellt' +
+        (S.score ? ' · +' + S.score + ' Punkte' : '') + '.';
+      $('end').classList.remove('hidden');
+      return;
+    }
+    finishTasks();
     const served = stops.filter(st => st.served || st.skip).length;
     const d = planDelta();
     const punct = Math.max(0, 240 - Math.abs(d));
@@ -4433,11 +4935,16 @@
     const lvl = level();
     const lmFound = landmarksNear.filter(x => S.spotted && S.spotted.has(x.ref.id)).length;
     const lmTxt = landmarksNear.length ? ` · Wahrzeichen ${lmFound}/${landmarksNear.length}` : '';
+    const tdone = S.tasks.filter(t => t.done).length;
+    const tbonus = S.tasks.filter(t => t.done).reduce((n, t) => n + t.reward, 0);
+    const taskTxt = S.tasks.length ? ` · Aufträge ${tdone}/${S.tasks.length}` + (tbonus ? ` (+${tbonus})` : '') : '';
+    const evTxt = lineEvent && !S.story && S.eventServed ? ` · Andrang ${S.eventServed}/${lineEvent.count}` : '';
     $('endText').textContent =
       `${served} von ${stops.length} Halten · ${S.pax} Fahrgäste · ` +
       `${fmtTime(S.t)} · ` +
       `${planTxt(d)} · Motor max ${Math.round(S.motMax)}° · Stimmung ${Math.round(S.mood)} · ${S.score} Punkte ` +
-      `(Pünktlichkeit +${punct}, Stimmung +${moodBonus})${lmTxt} · Karriere: ${lvl}`;
+      `(Pünktlichkeit +${punct}, Stimmung +${moodBonus})${lmTxt}${evTxt}${taskTxt}` +
+      `${S.abgeruestet ? ' · eingerückt & abgerüstet' : ''} · Karriere: ${lvl}`;
     $('end').classList.remove('hidden');
   }
 
@@ -4451,7 +4958,7 @@
     if (st && n < S.carT.length) toast('Kurzer Bahnsteig · nur ' + n + ' Wagen am Bahnsteig');
   }
   function toggleDoors() {
-    if (!S.started || S.paused) return;
+    if (!S.started || S.paused || S.decide) return;
     if (S.doors < 0.5) {
       if (S.v > 0.3) { toast('Erst halten'); return; }
       const st = stopsAt();
@@ -4476,13 +4983,14 @@
   }
   /* Türen je Wagen – W1 … W4 */
   function toggleCar(i) {
-    if (!S.started || S.paused || i >= S.carT.length) return;
+    if (!S.started || S.paused || S.decide || i >= S.carT.length) return;
     if (S.carT[i] > 0.5) { S.carT[i] = 0; updateHud(); return; }
     if (S.v > 0.3) { toast('Erst halten'); return; }
     const st = stopsAt();
     if (st && st.skip) { toast('Halt entfällt · Türen bleiben zu'); return; }
     if (st && !carOnPlatform(i, st) && !S.carPen[i]) {
       S.carPen[i] = true;
+      S.stats.badDoors++;
       S.score -= 25;
       toast('Wagen ' + (i + 1) + ' neben dem Bahnsteig · −25');
     }
@@ -4513,7 +5021,7 @@
   }
 
   function setSwitch(dir) {
-    if (!S.started || S.paused || S.shunt) return;
+    if (!S.started || S.paused || S.decide || S.shunt) return;
     const sw = nextSwitch();
     if (!sw || sw.s - S.s > 520) { toast('Keine Weiche in Reichweite'); return; }
     sw.set = dir;
@@ -4535,8 +5043,9 @@
     if (S.sifaDead) { S.sifaDead = false; toast('Sifa quittiert'); }
   }
   function sand() {
-    if (S.sandCd > 0) return;
+    if (S.decide || S.sandCd > 0) return;
     S.sand = 4; S.sandCd = 12;
+    if (S.started && !S.finished) S.stats.sand++;
     toast('Sanden · mehr Grip');
     updateHud();
   }
@@ -4600,6 +5109,7 @@
       if (k === 'Escape' || k === 'h' || k === 'H') closeGarage();
       return;
     }
+    if (S.decide) { if (k === 'Escape' || k === ' ') e.preventDefault(); return; }
     if (['ArrowUp', 'ArrowDown', ' ', 'w', 's', 'd', 'z', 'x', 'f', 'g', 'k'].includes(k)) e.preventDefault();
     if (k === 'ArrowUp' || k === 'w' || k === 'W') keys.add('gas');
     else if (k === 'ArrowDown' || k === 's' || k === 'S') keys.add('brk');
@@ -4716,6 +5226,7 @@
     { key: 'cam', label: 'Kamera', opts: [[0, 'VERFOLG'], [1, 'FÜHRERSTAND'], [2, 'MITFAHRER'], [3, 'VOGEL']] },
     { key: 'voice', label: 'Ansagen', opts: [[false, 'AUS'], [true, 'AN']] },
     { key: 'sfx', label: 'Geräusch', opts: [[true, 'AN'], [false, 'AUS']] },
+    { key: 'event', label: 'Andrang', opts: [['auto', 'AUTO'], ['off', 'AUS'], ['stadion', 'STADION'], ['markt', 'MARKT']] },
   ];
 
   function buildSettings() {
@@ -4735,8 +5246,12 @@
         b.dataset.k = def.key;
         b.dataset.v = String(val);
         b.addEventListener('click', () => {
-                      SET[def.key] = typeof val === 'boolean' ? val : def.key === 'cam' ? +val : String(val);
+          SET[def.key] = typeof val === 'boolean' ? val : def.key === 'cam' ? +val : String(val);
           if (def.key === 'sifa' && !SET.sifa) { S.sifaDead = false; S.sifa = SIFA_MAX; }
+          if (def.key === 'event') {
+            applyEvent(!S.story);
+            for (const st of stops) st.wait = st.skip ? 0 : st.wait0;
+          }
           saveSet();
           buildSettings();
           applyZoom();
@@ -4753,6 +5268,14 @@
       (CAREER.best[S.lineId] ? ` · Bestwert Linie ${S.lineId}: ${CAREER.best[S.lineId]}` : '') +
       (CAREER.points >= 3000 ? ' · Tatra freigeschaltet' : ` · Tatra ab 3000 Punkten`);
     paintStoryHint();
+    const evEl = $('eventInfo');
+    if (evEl) {
+      if (SET.event === 'off') evEl.textContent = 'Andrang: aus.';
+      else if (lineEvent) evEl.textContent = 'Andrang: ' + lineEvent.title + ' – mehr Fahrgäste an ' + lineEvent.count + (lineEvent.count === 1 ? ' Halt.' : ' Halten.');
+      else if (SET.event === 'stadion') evEl.textContent = 'Andrang: Diese Linie hält nicht am Stadion.';
+      else if (SET.event === 'markt') evEl.textContent = 'Andrang: Diese Linie hält nicht am Markt.';
+      else evEl.textContent = 'Andrang: keiner auf dieser Linie.';
+    }
   }
   /* ------------------------------------------- Statistik und Fortschritt */
   function paintVer() {
@@ -4946,6 +5469,9 @@
       S.started = true;
       S.prevS = S.s;
       toast('Los – Hebel hoch gibt Strom');
+      if (lineEvent && !S.story) {
+        showMsg('Andrang: ' + lineEvent.title + ' – mehr Fahrgäste an ' + lineEvent.count + (lineEvent.count === 1 ? ' Halt.' : ' Halten.'), 'story');
+      }
       if (SET.voice) say('Abfahrt.');
     });
     $('btnPause').addEventListener('click', togglePause);
@@ -4954,7 +5480,8 @@
     $('btnWipe').addEventListener('click', wipeProgress);
     $('btnVeh').addEventListener('click', () => setVehicle(S.veh + 1));
     $('btnDoor').addEventListener('click', (e) => { e.preventDefault(); toggleDoors(); });
-    $('btnAgain').addEventListener('click', reset);
+    $('btnAgain').addEventListener('click', again);
+    $('btnDepot').addEventListener('click', startStoryDepot);
     $('btnLine').addEventListener('click', () => {
       if (S.story) {
         S.decide = { t: 0 };
@@ -4964,6 +5491,7 @@
         ], true);
         return;
       }
+      if (S.tut) { reset(); return; }
       S.started = false;
       buildSettings();
       $('start').classList.remove('hidden');
@@ -4985,12 +5513,13 @@
     const lever = $('lever');
     let drag = false;
     lever.addEventListener('pointerdown', (e) => {
+      if (S.decide) { e.preventDefault(); return; }
       drag = true;
       try { lever.setPointerCapture(e.pointerId); } catch (_) {}
       leverFromEvent(e);
       e.preventDefault();
     });
-    lever.addEventListener('pointermove', (e) => { if (drag) leverFromEvent(e); });
+    lever.addEventListener('pointermove', (e) => { if (drag && !S.decide) leverFromEvent(e); });
     lever.addEventListener('pointerup', (e) => { drag = false; try { lever.releasePointerCapture(e.pointerId); } catch (_) {} });
     lever.addEventListener('pointercancel', () => { drag = false; });
 
@@ -5082,6 +5611,9 @@
     get narrows() { return narrows; }, get sites() { return sites; }, get crossings() { return crossings; },
     get oncoming() { return oncoming; }, get ai() { return ai; },
     get incidents() { return incidents; }, get crossers() { return crossers; },
+    get lineEvent() { return lineEvent; }, get tasks() { return S.tasks; }, get conn() { return S.conn; },
+    get stats() { return S.stats; }, get depotRun() { return S.depotRun; },
+    choices: CHOICES, triggerChoice, triggerIncident,
     get streetCars() { return streetCars; }, get roadPaths() { return roadPaths; },
     get landmarks() { return landmarks; }, get landmarksNear() { return landmarksNear; },
     get streetLamps() { return streetLamps; }, getSpotted: () => Array.from(S.spotted),
