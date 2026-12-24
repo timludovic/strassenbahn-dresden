@@ -203,8 +203,7 @@ echten OSM-Gleisen mit `python3 tools/geo/single_track.py` (schreibt `single` in
   Knöpfen **◀ ▶** unten oder **Z**/**X** stellen. Falsch gestellt → der Wagen rollt ins Stumpfgleis
   (−80); dort **RANGIEREN** (Knopf oder B), der Wagen setzt langsam zurück, die Weiche wird richtig
   gestellt, dann geht es weiter. Richtig gestellt → +30.
-- **Langsamfahrstellen und Baustellen**: La-Schilder begrenzen das Tempo (30/20 km/h), zu schnell
-  kostet 30; Baustellen sperren einen Halt, im HUD steht dann „Halt entfällt“, Türen bleiben zu.
+- **Baustellen**: sperren einen Halt, im HUD steht dann „Halt entfällt“, Türen bleiben zu.
 - **Querverkehr** an Kreuzungen: Autos und Radler kreuzen das Gleis – rechtzeitig bremsen. Wer
   trotzdem auffährt, bekommt eine Warnung und −80; das Auto wird aus dem Weg gesetzt und
   blockiert die Strecke nicht, sondern taucht weiter hinten wieder auf.

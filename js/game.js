@@ -113,7 +113,7 @@
     inc: null, doorFault: 0, signalFail: 0, boardT: 0, alightT: 0, alight: 0, board: 0,
     boardStop: null, msgT: 0, flavorT: 30, mood: 70, sifa: SIFA_MAX, sifaDead: false,
     sand: 0, sandCd: 0, lat: 0, shunt: null, decide: null, ctx: null, rampDown: false,
-    crossT: 8, prio: 0, siteWarn: 0, doorChime: 0,
+    crossT: 8, prio: 0, doorChime: 0,
     mot: 40, motMax: 40, motCut: false, motWarnT: 0, motTrips: 0, carHitT: 0,
     car: [], carT: [], carPen: [], walkers: [], tut: null,
     story: null, planBase: null, ann: null, spotted: new Set(), lmQueue: [], lmCur: null, lmT: 0, lmGap: 0,
@@ -416,12 +416,7 @@
     }
     if (!switches.length) switches.push({ s: Math.min(900, total * 0.4), req: 'L', set: 'R', set0: 'R', scored: false });
 
-    /* Langsamfahrstellen und Baustellen */
-    let laS = 900 + rng() * 500;
-    for (let i = 0; i < 3 && laS < total - 400; i++) {
-      sites.push({ kind: 'la', s0: laS, s1: laS + 140 + rng() * 60, limit: [20, 30, 40][Math.floor(rng() * 3)] });
-      laS += 2600 + rng() * 1800;
-    }
+    /* Baustellen: sperren einen Halt, ohne Tempolimit */
     for (let i = 0; i < 2; i++) {
       const cand = stops.filter(st => st.idx > 1 && st.idx < stops.length - 2 &&
         !sites.some(si => Math.abs(si.s0 - st.s) < 300));
@@ -429,7 +424,7 @@
       const st = pick(cand, rng());
       st.skip = true;
       st.wait = 0;
-      sites.push({ kind: 'bau', s0: st.s - 60, s1: st.s + 60, limit: 20, skip: st.name });
+      sites.push({ s0: st.s - 60, s1: st.s + 60, skip: st.name });
     }
 
     const onCount = Math.max(6, Math.min(18, Math.round(total / 1300)));
@@ -1870,22 +1865,15 @@
   function drawSites() {
     for (const si of sites) {
       if (si.s1 < S.s - 140 || si.s0 > S.s + 200) continue;
-      if (si.kind === 'bau') {
-        for (let s = si.s0; s < si.s1; s += 10) {
-          for (const side of [-1, 1]) {
-            const p = offsetPoint(s, side * 3.6);
-            rectAt(p.x, p.y, p.ang, 2.4, 0.8, ((s / 10) | 0) % 2 ? '#e8642c' : '#f1e9d8', '#5b3a24');
-          }
-          if (((s / 10) | 0) % 2 === 0) {
-            const bp = offsetPoint(s + 1.5, 3.6);
-            drawBeacon(bp.x, bp.y);
-          }
+      for (let s = si.s0; s < si.s1; s += 10) {
+        for (const side of [-1, 1]) {
+          const p = offsetPoint(s, side * 3.6);
+          rectAt(p.x, p.y, p.ang, 2.4, 0.8, ((s / 10) | 0) % 2 ? '#e8642c' : '#f1e9d8', '#5b3a24');
         }
-      } else {
-        const p = offsetPoint(si.s0 - 8, TRACK_OFF + 2.2);
-        rectAt(p.x, p.y, p.ang, 2.6, 2.2, '#f0c81e', '#5b4a06');
-        const bp = offsetPoint(si.s0 - 6.4, TRACK_OFF + 2.2);
-        drawBeacon(bp.x, bp.y);
+        if (((s / 10) | 0) % 2 === 0) {
+          const bp = offsetPoint(s + 1.5, 3.6);
+          drawBeacon(bp.x, bp.y);
+        }
       }
     }
   }
@@ -2576,14 +2564,9 @@
     }
     const bl = 0.2 + 0.5 * Math.max(0, Math.sin(S.t * 5.2));
     for (const si of sites) if (si.s1 > S.s - 140 && si.s0 < S.s + 200) {
-      if (si.kind === 'bau') {
-        for (let s = si.s0 + 2; s < si.s1; s += 18) {
-          const p = offsetPoint(s, 3.6);
-          if (inView(p.x, p.y, 5)) glowAt(p.x, p.y, 2.5, '#ffb233', bl);
-        }
-      } else {
-        const p = offsetPoint(si.s0 - 8, TRACK_OFF + 2.2);
-        if (inView(p.x, p.y, 5)) glowAt(p.x, p.y, 2.2, '#ffb233', bl * 0.8);
+      for (let s = si.s0 + 2; s < si.s1; s += 18) {
+        const p = offsetPoint(s, 3.6);
+        if (inView(p.x, p.y, 5)) glowAt(p.x, p.y, 2.5, '#ffb233', bl);
       }
     }
     for (const nz of narrows) if (nz.kind === 'bau' && nz.s1 > S.s - 170 && nz.s0 < S.s + 170) {
@@ -3084,13 +3067,9 @@
     $('btnSwL').classList.toggle('on', !!swNear && sw.set === 'L');
     $('btnSwR').classList.toggle('on', !!swNear && sw.set === 'R');
 
-    const si = siteAt(S.s) || nextSite();
-    const siNear = si && (siteAt(S.s) || si.s0 - S.s < 260);
-    if (siNear) {
-      $('laChip').classList.remove('hidden');
-      $('laChip').textContent = (si.kind === 'bau' ? 'BAU ' : 'LA ') + si.limit;
-      $('laChip').className = 'chip ' + (S.v * 3.6 > si.limit + 2 ? 'bad' : 'warn');
-    } else $('laChip').classList.add('hidden');
+    const bauSite = nextSite();
+    if (bauSite && bauSite.s0 - S.s < 260) $('bauChip').classList.remove('hidden');
+    else $('bauChip').classList.add('hidden');
 
     $('wxChip').textContent = WX[SET.weather].label + (SET.night ? ' · NACHT' : '');
     $('prioChip').classList.toggle('hidden', !signals.some(g2 => g2.prio && g2.s > S.s - 10 && g2.s < S.s + 240));
@@ -4387,23 +4366,12 @@
       }
     }
 
-    /* Langsamfahrstellen und Baustellen */
+    /* Baustellen: Halt entfällt, kein Tempolimit */
     const si = siteAt(S.s);
-    if (si) {
-      if (S.v * 3.6 > si.limit + 3) {
-        S.v = Math.min(S.v, si.limit / 3.6);
-        if (S.siteWarn <= 0) {
-          S.siteWarn = 4;
-          S.score -= 30;
-          toast((si.kind === 'bau' ? 'Baustelle' : 'Langsamfahrt') + ' · −30');
-        }
-      }
-      if (si.kind === 'bau' && !si.shown) {
-        si.shown = true;
-        showMsg('Baustelle: Halt ' + si.skip + ' entfällt', 'bad');
-      }
+    if (si && !si.shown) {
+      si.shown = true;
+      showMsg('Baustelle: Halt ' + si.skip + ' entfällt', 'bad');
     }
-    S.siteWarn -= dt;
 
     for (const inc of incidents) if (!inc.done && S.s >= inc.s) triggerIncident(inc);
     updateIncident(dt);

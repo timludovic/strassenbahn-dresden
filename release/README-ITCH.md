@@ -60,7 +60,7 @@ Weichen, Rangieren, Wetter, Fahrgäste – Pixelart im Querformat mit Karriere u
 >
 > Fahrplan mit Pünktlichkeitsanzeige, Sifa alle 40 Sekunden (im Startbild abschaltbar), Fahrstufen,
 > Klingel („ding-dong“) gegen kreuzende Fußgänger, Türen je Wagen, Sanden bei Nässe,
-> Langsamfahrstellen und Baustellen mit „Halt entfällt", Querverkehr, Vorrangschaltung an den
+> Baustellen mit „Halt entfällt“, Querverkehr, Vorrangschaltung an den
 > Ampeln und echte Rangierarbeit, wenn die Weiche falsch stand: ins Stumpfgleis, zurücksetzen,
 > weiter.
 >
