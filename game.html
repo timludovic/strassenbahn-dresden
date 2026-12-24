@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#05080a">
 <title>Straßenbahn Dresden</title>
-<meta name="build" content="v36">
+<meta name="build" content="v37">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="css/game.css?v=36">
+<link rel="stylesheet" href="css/game.css?v=37">
 </head>
 <body>
 <div id="wrap">
@@ -58,6 +58,7 @@
     <div id="tools">
       <button id="btnCam" title="Kamera">KAM</button>
       <button id="btnShot" title="Foto speichern">FOTO</button>
+      <button id="btnGarage" title="Garage (H)">GAR</button>
       <button id="btnVoice" title="Ansagen">TON</button>
       <button id="btnBell" title="Klingel (K)">KLL</button>
     </div>
@@ -110,14 +111,14 @@
         <p id="lineInfo" class="info"></p>
         <div class="goRow"><button id="btnStory">GESCHICHTE</button></div>
         <p class="storyHint" id="storyHint">Sechs Schichten – von der ersten Fahrt bis Heiligabend.</p>
-        <div class="goRow"><button id="btnGo">FREIE FAHRT</button><button id="btnTut">FAHRSCHULE</button><button id="btnStats">STATISTIK</button></div>
+        <div class="goRow"><button id="btnGo">FREIE FAHRT</button><button id="btnTut">FAHRSCHULE</button><button id="btnStats">STATISTIK</button><button id="btnGarageStart">GARAGE</button></div>
         <div class="sets" id="setRows"></div>
         <p class="career" id="career"></p>
         <ul class="keys">
           <li>Großer Hebel links: hoch = Strom, runter = Bremse · TÜREN rechts</li>
           <li>Motor nicht überhitzen: 50 % reicht, Vollgas nur kurz</li>
           <li>Rechts fahren · Ampeln: liegender Balken = Halt, senkrechter = Fahrt, Schräge = Abzweig · Weiche ◀ ▶</li>
-          <li>SIFA quittieren (abschaltbar) · SANDEN · Rampe · Fahrschule im Startbild · W1–W4</li>
+          <li>SIFA quittieren (abschaltbar) · SANDEN · Rampe · Fahrschule im Startbild · W1–W4 · Garage (H)</li>
           <li><kbd>W</kbd>/<kbd>↑</kbd> Gas · <kbd>S</kbd>/<kbd>↓</kbd> Bremse · <kbd>F</kbd> Sifa · <kbd>K</kbd> Klingel · <kbd>G</kbd> Sanden</li>
         </ul>
         <div class="goRow tiny"><button id="btnWipe">FORTSCHRITT LÖSCHEN</button></div>
@@ -177,8 +178,19 @@
         <div class="goRow"><button id="btnNextChapter">WEITER</button><button id="btnToStory">KAPITEL</button></div>
       </div>
     </div>
+
+    <div id="garage" class="overlay hidden">
+      <div class="card garageCard">
+        <span class="chapNo">Betriebshof</span>
+        <button id="btnGarageX" class="garageX" type="button" title="Schließen (Esc)">×</button>
+        <h1>GARAGE</h1>
+        <p class="route" id="garageSub">Wähle ein Design für deine Bahn.</p>
+        <div class="skinGrid" id="skinGrid"></div>
+        <div class="goRow"><button id="btnGarageBack">ZURÜCK</button></div>
+      </div>
+    </div>
   </div>
 </div>
-<script src="js/game.js?v=36"></script>
+<script src="js/game.js?v=37"></script>
 </body>
 </html>

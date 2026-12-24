@@ -66,10 +66,16 @@ Fahrzeugtypen mit eigener Physik: **NGT6DD** (28 m, 2 Teile, 1,95 m/s², 70 km/h
 1,38 m/s², 60) sowie der freischaltbare **Tatra T4D** (29 m, 2, 1,62 m/s², 62) ab 3000
 Karrierepunkten – Umschalten mit **1**–**5** oder dem Typknopf in der Leiste. Kurze Wagen ziehen
 besser, lange rollen träger und bremsen später. Der Zoom folgt der Fahrzeuglänge, der Wagen füllt die
-Höhe also immer. Alle tragen den gelben DVB-Anstrich mit dem Streifen ihrer Linie.
+Höhe also immer. Die eigene Bahn trägt ein Design aus der Garage, fremde Bahnen tragen die Farbe ihrer Linie.
 
 **Doppeltraktion** (Startbild → Zug → DOPPEL): zwei Wagen mit 1,4 m Kupplungsabstand, zusammen
 länger, schwerer und träger – der Zoom passt sich an. Die Wahl bleibt in `localStorage` gespeichert.
+
+**Garage und Designs:** Über **GARAGE** im Startbild, den Knopf **GAR** rechts oder **H** öffnet
+der Betriebshof die Garage mit acht Entwürfen für die eigene Bahn: DVB Gelb, Linienfarbe
+(Cremeweiß mit dem Band der gewählten Linie), Elfenbein-Rot, Elbflorenz, Nachtlinie,
+Weihnachtsbahn, Silberpfeil und Elbtal Grün. Jedes Design zeigt eine Vorschau und ändert Farben
+und Muster der Wagen; die Wahl gilt sofort, auch für die Doppeltraktion, und bleibt gespeichert.
 
 **Alle Linien 1–4 und 6–13** (also ohne 5) sind fahrbar, jede auf ihrem echten Gleisverlauf:
 
@@ -80,7 +86,11 @@ echten Namen.
   um die Strecke: Gebäude, Straßen, Grün, Wasser, Bäume. Lange Wege mit weit auseinanderliegenden
   Knoten werden segmentweise geprüft, damit keine Straße im Korridor ausfällt. Straßen bekommen
   erst alle Ränder und dann alle Füllungen – so bleiben keine dunklen Trennlinien an Kreuzungen.
-  Das Fahrgleis zeichnet das Spiel selbst, dadurch ist die eigene Schiene lückenlos.
+  Das Fahrgleis zeichnet das Spiel selbst, dadurch ist die eigene Schiene lückenlos. Die Karte ist
+  mit Leben gefüllt: Dächer mit First, Gauben oder Innenhof und Schlagschatten, cremefarbene
+  Bürgersteige, gestrichelte Mittellinien auf breiten Straßen, Straßenbäume, Park- und Hofbäume,
+  Wiesen mit Grasbüscheln und Blumen, parkende Autos am Fahrbahnrand und Fußgänger auf den
+  Gehwegen. Die Minimap zeigt die Linie mit allen Halten, Start und Ziel, Wahrzeichen und Raster.
 - Linienwahl: Linienknopf oben links oder die Knopfreihe im Startbild.
 - Wahrzeichen: `assets/game/landmarks.json` (erzeugt mit `python3 tools/geo/game_landmarks.py` aus
   den OSM-Cache-Daten und `tools/geo/landmarks_extra.json`) – 20 Dresdner Wahrzeichen an ihrer
@@ -138,7 +148,7 @@ echten OSM-Gleisen mit `python3 tools/geo/single_track.py` (schreibt `single` in
 
 - Fahren: **Fahrschalter links** (hoch = Strom, Mitte = 0, runter = Bremse, bleibt stehen) in
   Stufen von 0/25/50/75/100 % – oder W/↑ / S/↓. Türen: Knopf **TÜREN** rechts oder D/Leertaste
-  (nur im Stand). 1–5 Typ, R neu, +/− bzw. Mausrad Zoom, P Pause. **F** Sifa, **K** Klingel,
+  (nur im Stand). 1–5 Typ, R neu, +/− bzw. Mausrad Zoom, P Pause, **H** Garage. **F** Sifa, **K** Klingel,
   **G** Sanden, **C** Kamera, **V** Foto, **M** Ansagen, **B** rangieren, **7–0** Türen Wagen 1–4.
 - **Fahrmotor-Thermik**: Dauervollgas wird bestraft. Die Motortemperatur steht oben als **MOT**-Chip
   (Start je nach Wetter 20–34 °C). Ab 65 % Leistung heizt der Motor, Fahrstufe 4 mit rund 1,2 °C/s,
@@ -206,7 +216,7 @@ echten OSM-Gleisen mit `python3 tools/geo/single_track.py` (schreibt `single` in
   verpasste Halte und Zusammenstöße senken sie; der Balken oben rechts zeigt sie.
 - **Rampe**: an nicht barrierefreien Haltestellen fragt das Spiel beim Öffnen nach der Rampe
   (+10, mehr Zustimmung); ohne Rampe bleiben Fahrgäste draußen.
-- **Ansagen** (Startbild oder TON-Knopf): sprechen den nächsten Halt über die Browser-Stimme.
+- **Ansagen im Dresdner Stil** (Startbild oder TON-Knopf): Beim Anfahren spricht eine deutsche Frauenstimme – wie in den DVB-Bahnen – „Nächste Haltestelle: …“ mit den echten Umstiegshinweisen („Umsteigemöglichkeiten zu den Linien …“, am Hauptbahnhof „Übergang zum Fern- und Regionalverkehr“, bei S-Bahnhöfen „Übergang zur S-Bahn“); am Endhalt folgt „Endhaltestelle. Bitte alle aussteigen.“ Die Texte kommen zur Laufzeit aus der Browser-Sprachsynthese, weil Originalaufnahmen der DVB nicht frei verfügbar sind (die DVB nutzt seit 2020 selbst Sprachsynthese).
 - **Entscheidungen**: Bei Vorfällen wie einem ohnmächtigen Fahrgast hält das Spiel an und bietet
   zwei Wege an (z. B. Notruf +60 oder weiterfahren) – mit Folgen für Punkte und Stimmung.
 - **Karriere**: Punkte, Fahrten und Bestwerte je Linie werden in `localStorage` gespeichert, Level

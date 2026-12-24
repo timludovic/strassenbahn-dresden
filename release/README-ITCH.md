@@ -39,6 +39,14 @@ Weichen, Rangieren, Wetter, Fahrgäste – Pixelart im Querformat mit Karriere u
 >
 > Alle Linien 1–4 und 6–13, jede auf ihrem echten Gleisverlauf: 12 bis 33 km, 26 bis 66 Halte.
 >
+> **Garage und Designs:** acht Anstriche für die eigene Bahn – DVB Gelb, Linienfarbe, Elfenbein-Rot,
+> Elbflorenz, Nachtlinie, Weihnachtsbahn, Silberpfeil und Elbtal Grün – mit Vorschau, sofort
+> sichtbar auch bei Doppeltraktion und dauerhaft gespeichert.
+>
+> **Lebendige Karte:** Dächer mit First und Gauben, Schlagschatten, cremefarbene Bürgersteige,
+> Fahrbahnmarkierungen, Straßen-, Park- und Hofbäume, Wiesen mit Gras und Blumen, parkende Autos
+> am Fahrbahnrand und Fußgänger auf den Gehwegen; die Minimap zeigt alle Halte.
+>
 > Die Kamera sitzt am Wagen und dreht mit der Fahrtrichtung – der Zug bleibt immer senkrecht in
 > der Bildmitte und füllt die Höhe, in der Kurve dreht sich die Stadt um ihn.
 >
@@ -89,6 +97,12 @@ Weichen, Rangieren, Wetter, Fahrgäste – Pixelart im Querformat mit Karriere u
 > Wetter und Tageszeit (Sonne, Regen, Schnee, Laub, Nebel, Nacht mit Scheinwerfer), Fahrgaststimmung,
 > Rollstuhlrampe, Ansagen und Entscheidungen bei Vorfällen. Doppeltraktion auf Wunsch.
 >
+> **Ansagen im Dresdner Stil:** Beim Anfahren spricht eine deutsche Frauenstimme „Nächste
+> Haltestelle: …“ mit Umstiegshinweisen („Umsteigemöglichkeiten zu den Linien …“, am Hauptbahnhof
+> „Übergang zum Fern- und Regionalverkehr“, bei S-Bahnhöfen „Übergang zur S-Bahn“), am Ende
+> „Endhaltestelle. Bitte alle aussteigen.“ Die Texte kommen aus der Browser-Sprachsynthese;
+> Originalaufnahmen der DVB sind nicht frei verfügbar und werden nicht verwendet.
+>
 > Fünf Fahrzeugtypen (NGT6DD 28 m, NGT D8DD 33 m, NGT DXDD 38 m, NGT D12DD 45 m und der
 > freischaltbare Tatra T4D) mit eigener Physik. Karriere mit Punkten, Leveln und Bestwerten je Linie,
 > Minimap, Foto-Modus und vier Kameras inklusive Vogelperspektive dicht über dem Dach. Strecke und
@@ -97,7 +111,7 @@ Weichen, Rangieren, Wetter, Fahrgäste – Pixelart im Querformat mit Karriere u
 **Controls (itch-Feld):** großer Fahrschalter links antippen/ziehen (hoch = Strom, runter = Bremse) ·
 TÜREN-Knopf rechts · WEICHE ◀ ▶ und SIFA/SAND unten · W1–W4 für einzelne Wagen ·
 KAM/FOTO/TON/KLL rechts · W/↑ und S/↓ auf der Tastatur · Z/X Weiche links/rechts · F Sifa ·
-K Klingel · G Sanden · 7–0 Türen Wagen 1–4 · C Kamera · V Foto · M Ansagen · B rangieren ·
+K Klingel · G Sanden · 7–0 Türen Wagen 1–4 · C Kamera · V Foto · M Ansagen · H Garage · B rangieren ·
 GESCHICHTE/FAHRSCHULE im Startbild · Esc Kapitel schließen ·
 1–5 Wagentyp · Linienknopf oben links (auch Wetter, Nacht, Doppeltraktion, Kamera, Ansagen) ·
 R neu · +/− Zoom · P Pause
@@ -114,7 +128,8 @@ bis `-3.png` (1280 × 720) – bei itch als Cover bzw. unter *Screenshots* hochl
 Gleis-, Haltestellen- und Kartendaten: © OpenStreetMap-Mitwirkende, ODbL 1.0
 (https://www.openstreetmap.org/copyright). Liniennetz nach den DVB-Linienübersichten –
 kein offizielles Angebot der DVB AG. Code: MIT (`LICENSE`). Klingel, Fahrgeräusch und
-Ansagen entstehen zur Laufzeit im Browser; es werden keine Audio-Dateien mitgeliefert.
+Ansagen entstehen zur Laufzeit im Browser (Sprachsynthese mit Dresdner Ansagetexten); es
+werden keine Audio-Dateien mitgeliefert, Originalaufnahmen der DVB werden nicht verwendet.
 
 ## Hinweis
 Kein offizielles Angebot der DVB AG. Gleisverlauf und Haltestellen aus OpenStreetMap (ODbL).

@@ -291,7 +291,7 @@ kbd{background:#1b242c;border:1px solid #3a4854;border-bottom-width:2px;padding:
 .setopts button.on{background:var(--y);color:#1a1405;border-color:#6b5506}
 .career{font-size:6px;color:#9fb0bd;text-align:center;line-height:1.3}
 .ver{font-size:5.5px;color:#6f7d89;text-align:center;line-height:1.4;letter-spacing:.2px}
-.card .goRow #btnStats,.card .goRow #btnStatsBack{background:#1a232b;color:#dce6ee;border-color:#33414c;
+.card .goRow #btnStats,.card .goRow #btnStatsBack,.card .goRow #btnGarageStart{background:#1a232b;color:#dce6ee;border-color:#33414c;
   font-size:8px;padding:7px 10px}
 .goRow.tiny{margin-top:-1px}
 .goRow #btnWipe{background:transparent;border-color:rgba(170,205,230,.18);color:#7d8b97;
@@ -303,6 +303,32 @@ kbd{background:#1b242c;border:1px solid #3a4854;border-bottom-width:2px;padding:
   border-bottom:1px solid rgba(170,205,230,.12);padding:1.5px 0}
 .statsGrid div.none{color:#6f7d89}
 .statsGrid div b{color:var(--y);font-weight:normal}
+
+/* ---------- Garage: Designs für die Bahn ---------- */
+.card.garageCard{max-width:600px;gap:6px}
+.skinGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;width:100%}
+.card .skin{display:flex;flex-direction:column;align-items:stretch;gap:2px;width:100%;padding:4px;
+  background:rgba(12,20,28,.55);border:2px solid #33414c;color:#eaf2f8;box-shadow:none;
+  text-align:left;cursor:pointer;letter-spacing:0;text-transform:none;backdrop-filter:none;text-shadow:none}
+.card .skin canvas{display:block;width:100%;height:auto;aspect-ratio:112/30;image-rendering:pixelated;
+  background:#0e1720;border:1px solid #2a3742}
+.card .skin b{font-size:8px;letter-spacing:.4px;color:#eef4f8}
+.card .skin span{font-size:6px;color:#93a4b2;line-height:1.3;white-space:normal}
+.card .skin:hover{border-color:#5b7285}
+.card .skin.on{border-color:var(--y);box-shadow:0 0 0 1px var(--y) inset}
+.card .skin.on b{color:var(--y)}
+.card.garageCard{position:relative}
+.card .garageX{position:absolute;top:4px;right:4px;width:20px;height:20px;padding:0 !important;font-size:11px !important;
+  line-height:1;background:#1a232b !important;color:#dce6ee !important;border:2px solid #33414c !important;
+  box-shadow:none !important;letter-spacing:0;backdrop-filter:none}
+.card .garageX:hover{border-color:var(--y) !important;color:var(--y) !important}
+#stage.short .card.garageCard{max-width:600px;gap:4px;padding:6px}
+#stage.short .card.garageCard h1{font-size:12px}
+#stage.short .card.garageCard .route{font-size:6px}
+#stage.short .card .skin{padding:3px}
+#stage.short .card .skin span{display:none}
+#stage.short .card.garageCard .goRow{margin-top:0}
+#stage.short .card.garageCard .goRow button{padding:5px 14px;font-size:8px}
 
 /* ---------- kompakte Bühne (Hochformat / kleine Fenster) ---------- */
 #stage.short .card{gap:3px;padding:7px}
